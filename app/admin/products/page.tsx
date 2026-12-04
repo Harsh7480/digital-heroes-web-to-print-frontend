@@ -1,28 +1,73 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
+  Archive,
   CheckCircle2,
   DollarSign,
+  LoaderCircle,
   Package,
   Pencil,
   Plus,
   Search,
-  Trash2,
+  Tags,
   X,
 } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { EmptyState } from "@/components/dashboard/empty-state";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { ProductThumb } from "@/components/public/product-thumb";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
-import { categories, products as seedProducts } from "@/lib/data";
-import type { Category, Product } from "@/lib/types";
+import { apiRequest } from "@/lib/api";
 import { cn, formatCurrency, formatNumber } from "@/lib/utils";
+
+const PAGE_SIZE = 20;
+
+interface AdminCategory {
+  id: string;
+  name: string;
+  slug: string;
+  active: boolean;
+}
+
+interface AdminProduct {
+  id: string;
+  slug: string;
+  name: string;
+  categoryId: string;
+  category: string;
+  categorySlug?: string;
+  categoryActive?: boolean;
+  tagline?: string | null;
+  description?: string | null;
+  basePrice: number;
+  unit: string;
+  minQty: number;
+  rating: number;
+  reviews: number;
+  badge?: string | null;
+  from?: string;
+  to?: string;
+  icon?: string | null;
+  tags: string[];
+  features: string[];
+  featured: boolean;
+  trending: boolean;
+  active: boolean;
+  archivedAt?: string | null;
+}
+
+interface ProductSummary {
+  totalProducts: number;
+  activeProducts: number;
+  averageBasePrice: number;
+  activeCategories: number;
+}
 
 interface ProductForm {
   name: string;
-  category: Category;
+  categoryId: string;
   basePrice: string;
   minQty: string;
   tagline: string;
@@ -30,369 +75,469 @@ interface ProductForm {
 
 const blankForm: ProductForm = {
   name: "",
-  category: "Business Cards",
+  categoryId: "",
   basePrice: "",
-  minQty: "100",
+  minQty: "1",
   tagline: "",
 };
 
-export default function AdminProductsPage() {
-  const [list, setList] = useState<Product[]>(seedProducts);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("All");
-  const [filter, setFilter] = useState<"All" | "Active" | "Hidden">("All");
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<Product | null>(null);
-  const [form, setForm] = useState<ProductForm>(blankForm);
-  const [notice, setNotice] = useState<string | null>(null);
+type ProductStatusFilter = "all" | "active" | "inactive" | "archived";
 
-  const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return list.filter((product) => {
-      if (category !== "All" && product.category !== category) return false;
-      if (filter === "Active" && !product.active) return false;
-      if (filter === "Hidden" && product.active) return false;
-      if (!term) return true;
-      return (
-        product.name.toLowerCase().includes(term) ||
-        product.category.toLowerCase().includes(term) ||
-        product.tagline.toLowerCase().includes(term)
+export default function AdminProductsPage() {
+  const [products, setProducts] = useState<AdminProduct[]>([]);
+  const [categories, setCategories] = useState<AdminCategory[]>([]);
+  const [summary, setSummary] = useState<ProductSummary | null>(null);
+  const [query, setQuery] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [statusFilter, setStatusFilter] = useState<ProductStatusFilter>("all");
+  const [sort, setSort] = useState("newest");
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<AdminProduct | null>(null);
+  const [form, setForm] = useState<ProductForm>(blankForm);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<AdminCategory[]>("/admin/categories")
+      .then((result) => {
+        if (active) setCategories(result);
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Categories could not be loaded.");
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  const loadSummary = useCallback(async () => {
+    try {
+      setSummary(await apiRequest<ProductSummary>("/admin/products/summary"));
+      setSummaryError(null);
+    } catch (loadError: unknown) {
+      setSummaryError(
+        loadError instanceof Error ? loadError.message : "Product summary could not be loaded."
       );
-    });
-  }, [list, query, category, filter]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary, refreshKey]);
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError(null);
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(PAGE_SIZE),
+        sort,
+        archived: String(statusFilter === "archived"),
+      });
+      if (query.trim()) params.set("search", query.trim());
+      if (categoryId) {
+        const selectedCategory = categories.find((item) => item.id === categoryId);
+        if (selectedCategory) params.set("category", selectedCategory.slug);
+      }
+      if (statusFilter === "active") params.set("active", "true");
+      if (statusFilter === "inactive") params.set("active", "false");
+
+      try {
+        const result = await apiRequest<AdminProduct[]>(`/admin/products?${params.toString()}`);
+        if (!active) return;
+        setProducts(result);
+        setHasMore(result.length === PAGE_SIZE);
+        if (result.length === 0 && page > 1) setPage((current) => current - 1);
+      } catch (loadError: unknown) {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Products could not be loaded.");
+          setProducts([]);
+          setHasMore(false);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 200);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [categories, categoryId, page, query, refreshKey, sort, statusFilter]);
+
+  const refresh = () => setRefreshKey((current) => current + 1);
 
   const openNew = () => {
     setEditing(null);
-    setForm(blankForm);
+    setForm({
+      ...blankForm,
+      categoryId: categories.find((item) => item.active)?.id ?? "",
+    });
+    setFormError(null);
     setModalOpen(true);
   };
 
-  const openEdit = (product: Product) => {
+  const openEdit = (product: AdminProduct) => {
     setEditing(product);
     setForm({
       name: product.name,
-      category: product.category,
+      categoryId: product.categoryId,
       basePrice: String(product.basePrice),
       minQty: String(product.minQty),
-      tagline: product.tagline,
+      tagline: product.tagline ?? "",
     });
+    setFormError(null);
     setModalOpen(true);
   };
 
-  const save = () => {
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     const name = form.name.trim();
-    if (!name) return;
-    if (editing) {
-      setList((prev) =>
-        prev.map((product) =>
-          product.id === editing.id
-            ? {
-                ...product,
-                name,
-                category: form.category,
-                basePrice: Number(form.basePrice) || product.basePrice,
-                minQty: Number(form.minQty) || product.minQty,
-                tagline: form.tagline || product.tagline,
-              }
-            : product
-        )
-      );
-      setNotice(`${name} updated`);
-    } else {
-      const template = seedProducts[0];
-      const created: Product = {
-        ...template,
-        id: `p-${Date.now()}`,
-        slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
-        name,
-        category: form.category,
-        tagline: form.tagline || "New catalogue product",
-        description: form.tagline || "Freshly added to the Digital Heroes catalogue.",
-        basePrice: Number(form.basePrice) || template.basePrice,
-        minQty: Number(form.minQty) || 1,
-        badge: "New",
-        featured: false,
-        trending: false,
-        active: true,
-        stockCount: 0,
-        reviews: 0,
-        rating: 0,
-      };
-      setList((prev) => [created, ...prev]);
-      setNotice(`${name} added to the catalogue`);
+    const basePrice = Number(form.basePrice);
+    const minQty = Number(form.minQty);
+    const selectedCategory = categories.find((item) => item.id === form.categoryId);
+
+    if (name.length < 2) {
+      setFormError("Product name must contain at least 2 characters.");
+      return;
     }
-    setModalOpen(false);
-    window.setTimeout(() => setNotice(null), 2600);
+    if (!form.basePrice.trim() || !Number.isFinite(basePrice) || basePrice < 0) {
+      setFormError("Enter a valid non-negative INR base price.");
+      return;
+    }
+    if (!Number.isInteger(minQty) || minQty < 1) {
+      setFormError("Minimum quantity must be a whole number greater than zero.");
+      return;
+    }
+    if (!selectedCategory || (!selectedCategory.active && selectedCategory.id !== editing?.categoryId)) {
+      setFormError("Choose an active category.");
+      return;
+    }
+
+    setSaving(true);
+    setFormError(null);
+    try {
+      const body = {
+        name,
+        ...(editing && form.categoryId === editing.categoryId ? {} : { categoryId: form.categoryId }),
+        basePrice,
+        minQty,
+        tagline: form.tagline.trim() || null,
+      };
+      if (editing) {
+        await apiRequest(`/admin/products/${encodeURIComponent(editing.id)}`, {
+          method: "PATCH",
+          body,
+        });
+        setNotice(`${name} updated.`);
+      } else {
+        await apiRequest("/admin/products", { method: "POST", body });
+        setNotice(`${name} added to the catalogue.`);
+      }
+      setModalOpen(false);
+      refresh();
+    } catch (saveError: unknown) {
+      setFormError(saveError instanceof Error ? saveError.message : "Product could not be saved.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const toggleActive = (id: string) => {
-    setList((prev) =>
-      prev.map((product) =>
-        product.id === id ? { ...product, active: !product.active } : product
-      )
-    );
+  const toggleActive = async (product: AdminProduct) => {
+    setBusyId(product.id);
+    setError(null);
+    try {
+      await apiRequest(`/admin/products/${encodeURIComponent(product.id)}`, {
+        method: "PATCH",
+        body: { active: !product.active },
+      });
+      setNotice(`${product.name} ${product.active ? "hidden" : "published"}.`);
+      refresh();
+    } catch (updateError: unknown) {
+      setError(updateError instanceof Error ? updateError.message : "Product status could not be updated.");
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const remove = (product: Product) => {
-    setList((prev) => prev.filter((item) => item.id !== product.id));
-    setNotice(`${product.name} removed`);
-    window.setTimeout(() => setNotice(null), 2600);
+  const archive = async (product: AdminProduct) => {
+    if (!window.confirm(`Archive “${product.name}”? It will no longer be available to customers.`)) {
+      return;
+    }
+    setBusyId(product.id);
+    setError(null);
+    try {
+      await apiRequest(`/admin/products/${encodeURIComponent(product.id)}`, { method: "DELETE" });
+      setNotice(`${product.name} archived.`);
+      if (products.length === 1 && page > 1) setPage((current) => current - 1);
+      else refresh();
+    } catch (archiveError: unknown) {
+      setError(archiveError instanceof Error ? archiveError.message : "Product could not be archived.");
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const activeCount = list.filter((product) => product.active).length;
-  const avgPrice = list.reduce((sum, product) => sum + product.basePrice, 0) / Math.max(1, list.length);
+  const changeFilter = (next: ProductStatusFilter) => {
+    setStatusFilter(next);
+    setPage(1);
+  };
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Catalogue"
         title="Products"
-        description="Add, edit and publish the products customers can configure and order."
+        description="Manage the products customers can configure and order."
         action={
-          <Button onClick={openNew}>
+          <Button onClick={openNew} disabled={!categories.some((item) => item.active)}>
             <Plus className="h-4 w-4" /> New product
           </Button>
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Products" value={String(list.length)} icon={Package} tone="brand" />
-        <StatCard label="Published" value={String(activeCount)} icon={CheckCircle2} tone="emerald" />
-        <StatCard
-          label="Categories"
-          value={String(new Set(list.map((product) => product.category)).size)}
-          icon={Package}
-          tone="violet"
-        />
-        <StatCard label="Avg. base price" value={formatCurrency(avgPrice)} icon={DollarSign} tone="amber" />
-      </div>
-
+      {error ? (
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </p>
+      ) : null}
+      {summaryError ? (
+        <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {summaryError}
+        </p>
+      ) : null}
       {notice ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800">
+        <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           {notice}
-        </div>
+        </p>
       ) : null}
 
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Products" value={summary ? formatNumber(summary.totalProducts) : "—"} icon={Package} tone="brand" />
+        <StatCard label="Published" value={summary ? formatNumber(summary.activeProducts) : "—"} icon={CheckCircle2} tone="emerald" />
+        <StatCard label="Active categories" value={summary ? formatNumber(summary.activeCategories) : "—"} icon={Tags} tone="violet" />
+        <StatCard label="Avg. base price" value={summary ? formatCurrency(summary.averageBasePrice) : "—"} icon={DollarSign} tone="amber" />
+      </div>
+
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:flex-row lg:items-center">
-        <div className="relative flex-1">
+        <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
             placeholder="Search products…"
             className="h-9 w-full rounded-xl border-0 bg-slate-50 pl-9 pr-3 text-sm ring-1 ring-inset ring-slate-200 focus:bg-white focus:ring-2 focus:ring-brand-500"
           />
         </div>
-        <select
-          value={category}
-          onChange={(event) => setCategory(event.target.value)}
-          className="h-9 rounded-xl border-0 bg-slate-50 px-3 text-sm ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
+        <Select
+          aria-label="Filter by category"
+          value={categoryId}
+          onChange={(event) => {
+            setCategoryId(event.target.value);
+            setPage(1);
+          }}
+          className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-sm"
         >
-          <option value="All">All categories</option>
+          <option value="">All categories</option>
           {categories.map((item) => (
-            <option key={item} value={item}>
-              {item}
+            <option key={item.id} value={item.id}>
+              {item.name}{item.active ? "" : " (inactive)"}
             </option>
           ))}
-        </select>
-        <div className="flex gap-1">
-          {(["All", "Active", "Hidden"] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => setFilter(item)}
-              className={cn(
-                "rounded-lg px-3 py-1.5 text-xs font-semibold transition",
-                filter === item ? "bg-brand-600 text-white" : "text-slate-500 hover:bg-slate-100"
-              )}
-            >
-              {item}
-            </button>
+        </Select>
+        <Select
+          aria-label="Filter by product status"
+          value={statusFilter}
+          onChange={(event) => changeFilter(event.target.value as ProductStatusFilter)}
+          className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-sm"
+        >
+          <option value="all">All products</option>
+          <option value="active">Published</option>
+          <option value="inactive">Hidden</option>
+          <option value="archived">Archived</option>
+        </Select>
+        <Select
+          aria-label="Sort products"
+          value={sort}
+          onChange={(event) => {
+            setSort(event.target.value);
+            setPage(1);
+          }}
+          className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-sm"
+        >
+          <option value="newest">Newest</option>
+          <option value="name">Name</option>
+          <option value="price_asc">Price: low to high</option>
+          <option value="price_desc">Price: high to low</option>
+          <option value="rating">Rating</option>
+        </Select>
+      </div>
+
+      {loading ? (
+        <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4" aria-label="Loading products">
+          {Array.from({ length: 5 }, (_, index) => (
+            <div key={index} className="h-12 animate-pulse rounded-lg bg-slate-100" />
           ))}
         </div>
-      </div>
-
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 bg-slate-50/70 text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-5 py-3 font-semibold">Product</th>
-                <th className="px-5 py-3 font-semibold">Category</th>
-                <th className="px-5 py-3 font-semibold">Base price</th>
-                <th className="px-5 py-3 font-semibold">Min qty</th>
-                <th className="px-5 py-3 font-semibold">Stock</th>
-                <th className="px-5 py-3 font-semibold">Status</th>
-                <th className="px-5 py-3 text-right font-semibold">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.map((product) => (
-                <tr key={product.id} className="transition hover:bg-slate-50">
-                  <td className="px-5 py-3">
-                    <div className="flex items-center gap-3">
-                      <ProductThumb
-                        icon={product.icon}
-                        from={product.from}
-                        to={product.to}
-                        className="h-10 w-10 shrink-0 rounded-lg"
-                        iconClassName="h-1/2 w-1/2"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-900">{product.name}</p>
-                        <p className="max-w-[220px] truncate text-xs text-slate-400">
-                          {product.tagline}
-                        </p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3 text-slate-600">{product.category}</td>
-                  <td className="px-5 py-3 font-semibold text-slate-900">
-                    {formatCurrency(product.basePrice)}
-                  </td>
-                  <td className="px-5 py-3 text-slate-600">{formatNumber(product.minQty)}</td>
-                  <td className="px-5 py-3">
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-xs font-semibold",
-                        product.stockCount > 100
-                          ? "bg-emerald-50 text-emerald-700"
-                          : product.stockCount > 0
-                            ? "bg-amber-50 text-amber-700"
-                            : "bg-rose-50 text-rose-700"
-                      )}
-                    >
-                      {product.stockCount > 0 ? formatNumber(product.stockCount) : "Backorder"}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleActive(product.id)}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset transition",
-                        product.active
-                          ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
-                          : "bg-slate-100 text-slate-500 ring-slate-200 hover:bg-slate-200"
-                      )}
-                    >
-                      {product.active ? "Published" : "Hidden"}
-                    </button>
-                  </td>
-                  <td className="px-5 py-3">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(product)}
-                        className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                        aria-label="Edit product"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => remove(product)}
-                        className="grid h-8 w-8 place-items-center rounded-lg text-rose-500 hover:bg-rose-50"
-                        aria-label="Delete product"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
+      ) : products.length === 0 ? (
+        <EmptyState
+          icon={Package}
+          title={statusFilter === "archived" ? "No archived products" : "No products found"}
+          description="Try changing the search or filters, or add a product to the catalogue."
+          action={statusFilter !== "archived" ? <Button onClick={openNew}><Plus className="h-4 w-4" /> New product</Button> : undefined}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-xs uppercase tracking-wide text-slate-500">
+                  <th className="px-5 py-3 font-semibold">Product</th>
+                  <th className="px-5 py-3 font-semibold">Category</th>
+                  <th className="px-5 py-3 font-semibold">Base price</th>
+                  <th className="px-5 py-3 font-semibold">Min qty</th>
+                  <th className="px-5 py-3 font-semibold">Status</th>
+                  <th className="px-5 py-3 text-right font-semibold">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {products.map((product) => {
+                  const archived = Boolean(product.archivedAt);
+                  return (
+                    <tr key={product.id} className="transition hover:bg-slate-50">
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-3">
+                          <ProductThumb
+                            icon={product.icon || "Package"}
+                            from={product.from || "#4f46e5"}
+                            to={product.to || "#7c3aed"}
+                            className="h-10 w-10 shrink-0 rounded-lg"
+                            iconClassName="h-1/2 w-1/2"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-900">{product.name}</p>
+                            <p className="max-w-[220px] truncate text-xs text-slate-400">{product.tagline || product.slug}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 text-slate-600">{product.category}</td>
+                      <td className="px-5 py-3 font-semibold text-slate-900">{formatCurrency(Number(product.basePrice))}</td>
+                      <td className="px-5 py-3 text-slate-600">{formatNumber(product.minQty)}</td>
+                      <td className="px-5 py-3">
+                        <button
+                          type="button"
+                          disabled={archived || busyId === product.id}
+                          onClick={() => void toggleActive(product)}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset transition disabled:cursor-not-allowed disabled:opacity-60",
+                            archived
+                              ? "bg-slate-100 text-slate-500 ring-slate-200"
+                              : product.active
+                                ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
+                                : "bg-slate-100 text-slate-500 ring-slate-200 hover:bg-slate-200"
+                          )}
+                        >
+                          {archived
+                            ? "Archived"
+                            : product.categoryActive === false
+                              ? "Category inactive"
+                              : product.active
+                                ? "Published"
+                                : "Hidden"}
+                        </button>
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex items-center justify-end gap-1">
+                          {!archived ? (
+                            <>
+                              <button type="button" onClick={() => openEdit(product)} className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label={`Edit ${product.name}`}>
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button type="button" disabled={busyId === product.id} onClick={() => void archive(product)} className="grid h-8 w-8 place-items-center rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-50" aria-label={`Archive ${product.name}`}>
+                                {busyId === product.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Archive className="h-3.5 w-3.5" />}
+                              </button>
+                            </>
+                          ) : <span className="text-xs text-slate-400">No actions</span>}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+            <span>Showing {products.length} product{products.length === 1 ? "" : "s"} · Page {page}</span>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage((current) => current - 1)}>Previous</Button>
+              <Button variant="outline" size="sm" disabled={!hasMore} onClick={() => setPage((current) => current + 1)}>Next</Button>
+            </div>
+          </div>
         </div>
-        <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
-          Showing {filtered.length} of {list.length} products
-        </div>
-      </div>
+      )}
 
       {modalOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center p-4">
-          <div
-            className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm"
-            onClick={() => setModalOpen(false)}
-            aria-hidden
-          />
-          <div className="relative w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto p-4">
+          <button type="button" className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={() => !saving && setModalOpen(false)} aria-label="Close product form" />
+          <form onSubmit={save} className="relative my-auto w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">
-                {editing ? "Edit product" : "New product"}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"
-                aria-label="Close"
-              >
+              <h2 className="text-base font-bold text-slate-900">{editing ? "Edit product" : "New product"}</h2>
+              <button type="button" disabled={saving} onClick={() => setModalOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Close">
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {formError ? <p role="alert" className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{formError}</p> : null}
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field label="Product name" htmlFor="product-name" className="sm:col-span-2">
-                <Input
-                  id="product-name"
-                  value={form.name}
-                  onChange={(event) => setForm({ ...form, name: event.target.value })}
-                  placeholder="e.g. Soft Touch Business Cards"
-                />
+                <Input id="product-name" required minLength={2} maxLength={160} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Soft Touch Business Cards" />
               </Field>
               <Field label="Category" htmlFor="product-category">
-                <Select
-                  id="product-category"
-                  value={form.category}
-                  onChange={(event) =>
-                    setForm({ ...form, category: event.target.value as Category })
-                  }
-                >
+                <Select id="product-category" required value={form.categoryId} onChange={(event) => setForm((current) => ({ ...current, categoryId: event.target.value }))}>
+                  <option value="" disabled>Select a category</option>
                   {categories.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
+                    <option key={item.id} value={item.id} disabled={!item.active && item.id !== editing?.categoryId}>
+                      {item.name}{item.active ? "" : " (inactive)"}
                     </option>
                   ))}
                 </Select>
               </Field>
-              <Field label="Base price (USD)" htmlFor="product-price">
-                <Input
-                  id="product-price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.basePrice}
-                  onChange={(event) => setForm({ ...form, basePrice: event.target.value })}
-                  placeholder="0.00"
-                />
+              <Field label="Base price (INR)" htmlFor="product-price">
+                <Input id="product-price" type="number" min="0" step="0.01" required value={form.basePrice} onChange={(event) => setForm((current) => ({ ...current, basePrice: event.target.value }))} placeholder="0.00" />
               </Field>
               <Field label="Minimum quantity" htmlFor="product-min">
-                <Input
-                  id="product-min"
-                  type="number"
-                  min="1"
-                  value={form.minQty}
-                  onChange={(event) => setForm({ ...form, minQty: event.target.value })}
-                />
+                <Input id="product-min" type="number" min="1" step="1" required value={form.minQty} onChange={(event) => setForm((current) => ({ ...current, minQty: event.target.value }))} />
               </Field>
               <Field label="Short tagline" htmlFor="product-tagline" optional>
-                <Input
-                  id="product-tagline"
-                  value={form.tagline}
-                  onChange={(event) => setForm({ ...form, tagline: event.target.value })}
-                  placeholder="One-line description"
-                />
+                <Input id="product-tagline" maxLength={240} value={form.tagline} onChange={(event) => setForm((current) => ({ ...current, tagline: event.target.value }))} placeholder="One-line description" />
               </Field>
             </div>
+            <p className="mt-3 text-xs text-slate-500">The backend validates and stores all pricing and quantity values.</p>
             <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button variant="outline" onClick={() => setModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button onClick={save} disabled={!form.name.trim()}>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setModalOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={saving || !categories.some((item) => item.active)}>
+                {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                 {editing ? "Save changes" : "Add product"}
               </Button>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
     </div>

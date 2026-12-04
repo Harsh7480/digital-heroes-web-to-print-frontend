@@ -10,13 +10,15 @@ import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import { useAuth } from "@/lib/store/auth-context";
+import { getSafeRedirectPath } from "@/lib/utils";
 
 const schema = z
   .object({
     name: z.string().min(2, "Enter your full name"),
     email: z.string().email("Enter a valid email address"),
+    phone: z.string().trim().min(7, "Enter a valid phone number").max(40),
     company: z.string().optional(),
-    password: z.string().min(6, "Password must be at least 6 characters"),
+    password: z.string().min(8, "Password must be at least 8 characters"),
     confirmPassword: z.string(),
     acceptTerms: z.boolean().refine((value) => value, {
       message: "Please accept the terms to continue",
@@ -43,6 +45,7 @@ export function RegisterForm() {
     defaultValues: {
       name: "",
       email: "",
+      phone: "",
       company: "",
       password: "",
       confirmPassword: "",
@@ -53,8 +56,14 @@ export function RegisterForm() {
   const onSubmit = handleSubmit(async (values) => {
     setServerError(null);
     try {
-      await registerUser(values.name, values.email, values.password);
-      router.push("/dashboard");
+      await registerUser(
+        values.name,
+        values.email,
+        values.phone,
+        values.password,
+        values.company
+      );
+      router.push(getSafeRedirectPath("/dashboard"));
     } catch (error) {
       setServerError(
         error instanceof Error ? error.message : "Unable to create your account."
@@ -93,6 +102,16 @@ export function RegisterForm() {
             autoComplete="email"
             placeholder="you@company.com"
             {...register("email")}
+          />
+        </Field>
+
+        <Field label="Phone number" htmlFor="phone" error={errors.phone?.message}>
+          <Input
+            id="phone"
+            type="tel"
+            autoComplete="tel"
+            placeholder="+91 98765 43210"
+            {...register("phone")}
           />
         </Field>
 

@@ -62,8 +62,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           item.stock === input.stock &&
           item.finish === input.finish &&
           item.turnaround === input.turnaround &&
+          JSON.stringify(item.configuration ?? {}) ===
+            JSON.stringify(input.configuration ?? {}) &&
           item.designId === input.designId &&
-          item.artwork === input.artwork
+          item.artwork === input.artwork &&
+          item.uploadId === input.uploadId
       );
       if (match) {
         return prev.map((item) =>

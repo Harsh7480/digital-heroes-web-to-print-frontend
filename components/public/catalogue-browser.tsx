@@ -6,7 +6,7 @@ import { ProductCard } from "./product-card";
 import { ProductIcon } from "@/components/ui/product-icon";
 import { products } from "@/lib/data";
 import { categoryMeta } from "@/lib/category-meta";
-import { cn } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 
 const sortOptions = [
   { value: "featured", label: "Featured" },
@@ -28,7 +28,7 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
   );
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortValue>("featured");
-  const [maxPrice, setMaxPrice] = useState(40);
+  const [maxPrice, setMaxPrice] = useState(500);
 
   const results = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -64,7 +64,7 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
     return list;
   }, [category, query, sort, maxPrice]);
 
-  const hasFilters = category !== "All" || query !== "" || maxPrice < 40;
+  const hasFilters = category !== "All" || query !== "" || maxPrice < 500;
 
   return (
     <div className="grid gap-8 lg:grid-cols-[260px_1fr]">
@@ -80,7 +80,7 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
                 onClick={() => {
                   setCategory("All");
                   setQuery("");
-                  setMaxPrice(40);
+                  setMaxPrice(500);
                 }}
                 className="text-xs font-semibold text-brand-600 hover:underline"
               >
@@ -132,13 +132,13 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                 Max unit price
               </p>
-              <span className="text-xs font-bold text-slate-900">${maxPrice}</span>
+              <span className="text-xs font-bold text-slate-900">{formatCurrency(maxPrice)}</span>
             </div>
             <input
               type="range"
               min={0.5}
-              max={40}
-              step={0.5}
+              max={500}
+              step={10}
               value={maxPrice}
               onChange={(event) => setMaxPrice(Number(event.target.value))}
               className="mt-3 w-full accent-brand-600"
@@ -236,7 +236,7 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
               onClick={() => {
                 setQuery("");
                 setCategory("All");
-                setMaxPrice(40);
+                setMaxPrice(500);
               }}
               className="mt-4 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
             >

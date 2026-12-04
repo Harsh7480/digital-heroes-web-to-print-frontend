@@ -96,6 +96,8 @@ export default async function ProductDetailsPage({
                 icon={product.icon}
                 from={product.from}
                 to={product.to}
+                image={product.image}
+                label={product.name}
                 className="aspect-[4/3] w-full"
               />
               {product.badge ? (

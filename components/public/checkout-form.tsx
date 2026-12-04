@@ -1,15 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
   ArrowRight,
+  Banknote,
   CheckCircle2,
-  CreditCard,
-  Lock,
   MapPin,
   ShieldCheck,
   Truck,
@@ -18,8 +17,9 @@ import {
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import { ProductIcon } from "@/components/ui/product-icon";
+import { apiRequest } from "@/lib/api";
+import { useAuth } from "@/lib/store/auth-context";
 import { useCart } from "@/lib/store/cart-context";
-import { formatCurrency } from "@/lib/utils";
 
 const schema = z.object({
   fullName: z.string().min(2, "Please enter your full name"),
@@ -29,22 +29,52 @@ const schema = z.object({
   city: z.string().min(2, "Enter your city"),
   postalCode: z.string().min(3, "Enter your postcode"),
   country: z.string().min(2, "Enter your country"),
-  cardNumber: z
-    .string()
-    .regex(/^\d{4} \d{4} \d{4} \d{4}$/, "Use the format 1234 5678 9012 3456"),
-  expiry: z.string().regex(/^(0[1-9]|1[0-2])\/\d{2}$/, "Use MM/YY"),
-  cvc: z.string().regex(/^\d{3,4}$/, "3 or 4 digits"),
 });
 
 type FormValues = z.infer<typeof schema>;
 
+interface CreatedOrder {
+  id: string;
+  orderNumber: string;
+  subtotal: number | string;
+  discount: number | string;
+  gst: number | string;
+  taxType: string;
+  gstRate: number | string;
+  total: number | string;
+  currency: string;
+  payment?: {
+    provider: string;
+    status: string;
+  } | null;
+}
+
+function formatOrderCurrency(amount: number, currency: string): string {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency,
+  }).format(amount);
+}
+
 export function CheckoutForm() {
-  const { items, subtotal, clear } = useCart();
-  const [placed, setPlaced] = useState<{ id: string; total: number } | null>(null);
+  const { items, clear } = useCart();
+  const { user, ready } = useAuth();
+  const [placed, setPlaced] = useState<{
+    orderNumber: string;
+    subtotal: number;
+    discount: number;
+    gst: number;
+    taxType: string;
+    gstRate: number;
+    total: number;
+    currency: string;
+  } | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   const {
     register,
     handleSubmit,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -55,15 +85,31 @@ export function CheckoutForm() {
       address: "",
       city: "",
       postalCode: "",
-      country: "United Kingdom",
-      cardNumber: "",
-      expiry: "",
-      cvc: "",
+      country: "India",
     },
   });
 
-  const shipping = subtotal >= 75 ? 0 : 6.95;
-  const total = Math.round((subtotal + shipping) * 100) / 100;
+  useEffect(() => {
+    if (user) {
+      reset({
+        fullName: user.name,
+        email: user.email,
+        phone: "",
+        address: "",
+        city: "",
+        postalCode: "",
+        country: "India",
+      });
+    }
+  }, [user, reset]);
+
+  if (!ready) {
+    return (
+      <div className="mx-auto max-w-lg rounded-3xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+        <p className="text-sm text-slate-500">Loading your account…</p>
+      </div>
+    );
+  }
 
   if (placed) {
     return (
@@ -74,14 +120,18 @@ export function CheckoutForm() {
         <h2 className="mt-4 text-2xl font-black text-slate-900">Order confirmed!</h2>
         <p className="mt-2 text-sm text-slate-600">
           Thanks — your order{" "}
-          <span className="font-mono font-bold text-slate-900">{placed.id}</span> has
-          been received. We&apos;ll email your digital proof within a few hours.
+          <span className="font-mono font-bold text-slate-900">{placed.orderNumber}</span> has
+          been received. Pay the amount due when it is delivered.
         </p>
         <div className="mt-6 grid gap-3 sm:grid-cols-3">
           {[
-            { icon: ShieldCheck, title: "Proof", body: "Sent for approval" },
-            { icon: Truck, title: "Production", body: "Starts after sign-off" },
-            { icon: CreditCard, title: "Paid", body: formatCurrency(placed.total) },
+            { icon: ShieldCheck, title: "Proof", body: "Approval before production" },
+            { icon: Truck, title: "Payment", body: "Cash on delivery" },
+            {
+              icon: Banknote,
+              title: "Amount due",
+              body: formatOrderCurrency(placed.total, placed.currency),
+            },
           ].map((step) => (
             <div key={step.title} className="rounded-xl bg-slate-50 p-4">
               <step.icon className="mx-auto h-5 w-5 text-brand-600" />
@@ -90,15 +140,32 @@ export function CheckoutForm() {
             </div>
           ))}
         </div>
-        <div className="mt-7 flex flex-col justify-center gap-2 sm:flex-row">
-          <Link href="/dashboard/orders" className={buttonClasses({ size: "md" })}>
-            Track my order <ArrowRight className="h-4 w-4" />
-          </Link>
+        <div className="mx-auto mt-5 max-w-md space-y-2 rounded-xl bg-slate-50 p-4 text-sm">
+          <div className="flex justify-between text-slate-600">
+            <span>Subtotal</span>
+            <span>{formatOrderCurrency(placed.subtotal, placed.currency)}</span>
+          </div>
+          {placed.discount > 0 ? (
+            <div className="flex justify-between text-emerald-700">
+              <span>Quantity discount</span>
+              <span>−{formatOrderCurrency(placed.discount, placed.currency)}</span>
+            </div>
+          ) : null}
+          <div className="flex justify-between text-slate-600">
+            <span>{placed.taxType} ({(placed.gstRate * 100).toFixed(0)}%)</span>
+            <span>{formatOrderCurrency(placed.gst, placed.currency)}</span>
+          </div>
+          <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-slate-900">
+            <span>Total due</span>
+            <span>{formatOrderCurrency(placed.total, placed.currency)}</span>
+          </div>
+        </div>
+        <div className="mt-7 flex justify-center">
           <Link
             href="/products"
-            className={buttonClasses({ variant: "outline", size: "md" })}
+            className={buttonClasses({ size: "md" })}
           >
-            Continue shopping
+            Continue shopping <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
       </div>
@@ -122,16 +189,86 @@ export function CheckoutForm() {
     );
   }
 
+  if (!user) {
+    return (
+      <div className="mx-auto max-w-lg rounded-3xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+        <h2 className="text-xl font-bold text-slate-900">Sign in to place your order</h2>
+        <p className="mt-2 text-sm text-slate-500">
+          Your order will be saved to your Digital Heroes account.
+        </p>
+        <div className="mt-5 flex justify-center gap-3">
+          <Link
+            href="/login?next=%2Fcheckout"
+            className={buttonClasses({ size: "md" })}
+          >
+            Sign in
+          </Link>
+          <Link
+            href="/register?next=%2Fcheckout"
+            className={buttonClasses({ variant: "outline", size: "md" })}
+          >
+            Create account
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form
       onSubmit={handleSubmit(async (values) => {
-        await new Promise((resolve) => setTimeout(resolve, 900));
-        setPlaced({
-          id: `DH-${10490 + Math.floor(Math.random() * 9)}`,
-          total,
-        });
-        clear();
-        void values;
+        setServerError(null);
+        try {
+          const order = await apiRequest<CreatedOrder>("/orders", {
+            method: "POST",
+            body: {
+              paymentMethod: "cod",
+              items: items.map((item) => ({
+                productSlug: item.productSlug,
+                quantity: item.quantity,
+                configuration: {
+                  ...item.configuration,
+                  size: item.size,
+                  ...(item.stock ? { material: item.stock, stock: item.stock } : {}),
+                  finish: item.finish,
+                  turnaround: item.turnaround,
+                },
+                ...(item.designId ? { designId: item.designId } : {}),
+                ...(item.uploadId ? { uploadId: item.uploadId } : {}),
+              })),
+              shippingAddress: {
+                name: values.fullName,
+                email: values.email,
+                phone: values.phone,
+                address: values.address,
+                city: values.city,
+                postalCode: values.postalCode,
+                country: values.country,
+              },
+            },
+          });
+          const amounts = {
+            subtotal: Number(order.subtotal),
+            discount: Number(order.discount),
+            gst: Number(order.gst),
+            gstRate: Number(order.gstRate),
+            total: Number(order.total),
+          };
+          if (Object.values(amounts).some((amount) => !Number.isFinite(amount))) {
+            throw new Error("The backend returned an invalid order price breakdown.");
+          }
+          setPlaced({
+            orderNumber: order.orderNumber,
+            ...amounts,
+            taxType: order.taxType,
+            currency: order.currency,
+          });
+          clear();
+        } catch (error) {
+          setServerError(
+            error instanceof Error ? error.message : "Unable to place your order."
+          );
+        }
       })}
       className="grid gap-6 lg:grid-cols-[1fr_360px]"
     >
@@ -148,7 +285,7 @@ export function CheckoutForm() {
               <Input id="email" type="email" placeholder="you@company.com" {...register("email")} />
             </Field>
             <Field label="Phone" htmlFor="phone" error={errors.phone?.message} className="sm:col-span-2">
-              <Input id="phone" placeholder="+44 20 7946 0018" {...register("phone")} />
+              <Input id="phone" placeholder="+91 98765 43210" {...register("phone")} />
             </Field>
           </div>
         </section>
@@ -159,13 +296,13 @@ export function CheckoutForm() {
           </h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <Field label="Address" htmlFor="address" error={errors.address?.message} className="sm:col-span-2">
-              <Input id="address" placeholder="18 Camden High Street" {...register("address")} />
+              <Input id="address" placeholder="Flat, street, and locality" {...register("address")} />
             </Field>
             <Field label="City" htmlFor="city" error={errors.city?.message}>
-              <Input id="city" placeholder="London" {...register("city")} />
+              <Input id="city" placeholder="Mumbai" {...register("city")} />
             </Field>
-            <Field label="Postcode" htmlFor="postalCode" error={errors.postalCode?.message}>
-              <Input id="postalCode" placeholder="NW1 0JH" {...register("postalCode")} />
+            <Field label="PIN code" htmlFor="postalCode" error={errors.postalCode?.message}>
+              <Input id="postalCode" placeholder="400001" {...register("postalCode")} />
             </Field>
             <Field label="Country" htmlFor="country" error={errors.country?.message} className="sm:col-span-2">
               <Input id="country" {...register("country")} />
@@ -175,26 +312,14 @@ export function CheckoutForm() {
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-            <CreditCard className="h-4 w-4 text-brand-600" /> Payment
+            <Banknote className="h-4 w-4 text-brand-600" /> Payment
           </h2>
-          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
-            <Lock className="h-3.5 w-3.5" /> This is a demo checkout — no real card is charged.
-          </p>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <Field label="Card number" htmlFor="cardNumber" error={errors.cardNumber?.message} className="sm:col-span-2">
-              <Input
-                id="cardNumber"
-                inputMode="numeric"
-                placeholder="4242 4242 4242 4242"
-                {...register("cardNumber")}
-              />
-            </Field>
-            <Field label="Expiry" htmlFor="expiry" error={errors.expiry?.message}>
-              <Input id="expiry" placeholder="09/28" {...register("expiry")} />
-            </Field>
-            <Field label="CVC" htmlFor="cvc" error={errors.cvc?.message}>
-              <Input id="cvc" inputMode="numeric" placeholder="123" {...register("cvc")} />
-            </Field>
+          <div className="mt-4 rounded-xl border border-brand-200 bg-brand-50 p-4">
+            <p className="text-sm font-bold text-brand-900">Cash on Delivery / Pay Later</p>
+            <p className="mt-1 text-xs text-brand-800">
+              No online payment is taken. GST is calculated by the backend at the
+              configured demo rate; your COD payment remains pending until delivery.
+            </p>
           </div>
         </section>
       </div>
@@ -218,42 +343,30 @@ export function CheckoutForm() {
                     {item.productName}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {item.quantity} × {formatCurrency(item.unitPrice)}
+                    Quantity: {item.quantity}
                   </p>
                 </div>
-                <span className="text-sm font-semibold text-slate-900">
-                  {formatCurrency(item.total)}
-                </span>
               </div>
             ))}
           </div>
 
-          <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 text-sm">
-            <div className="flex justify-between">
-              <span className="text-slate-500">Subtotal</span>
-              <span className="font-semibold text-slate-800">{formatCurrency(subtotal)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Shipping</span>
-              <span className="font-semibold text-slate-800">
-                {shipping === 0 ? "Free" : formatCurrency(shipping)}
-              </span>
-            </div>
+          <div className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
+            The backend calculates product pricing and the amount due when you place
+            the order.
           </div>
 
-          <div className="mt-4 flex items-end justify-between rounded-xl bg-slate-50 px-4 py-3">
-            <span className="text-sm font-semibold text-slate-700">Total</span>
-            <span className="text-2xl font-black text-slate-900">
-              {formatCurrency(total)}
-            </span>
-          </div>
+          {serverError ? (
+            <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700 ring-1 ring-inset ring-rose-200">
+              {serverError}
+            </p>
+          ) : null}
 
           <Button type="submit" size="lg" className="mt-4 w-full" disabled={isSubmitting}>
             {isSubmitting ? (
-              "Processing…"
+              "Placing order…"
             ) : (
               <>
-                <Lock className="h-4 w-4" /> Pay {formatCurrency(total)}
+                <Truck className="h-4 w-4" /> Place COD order
               </>
             )}
           </Button>

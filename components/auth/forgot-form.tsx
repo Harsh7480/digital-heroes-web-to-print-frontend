@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ArrowLeft, CheckCircle2, Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
+import { apiRequest } from "@/lib/api";
 
 const schema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -16,7 +17,12 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 
 export function ForgotForm() {
-  const [sent, setSent] = useState<string | null>(null);
+  const [sent, setSent] = useState<{
+    email: string;
+    message: string;
+    emailDeliveryConfigured: boolean;
+  } | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
@@ -32,11 +38,13 @@ export function ForgotForm() {
         <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-50">
           <CheckCircle2 className="h-7 w-7 text-emerald-600" />
         </div>
-        <h1 className="mt-4 text-2xl font-black text-slate-900">Check your inbox</h1>
+        <h1 className="mt-4 text-2xl font-black text-slate-900">
+          {sent.emailDeliveryConfigured ? "Check your inbox" : "Email delivery unavailable"}
+        </h1>
         <p className="mt-2 text-sm text-slate-500">
-          If an account exists for{" "}
-          <span className="font-semibold text-slate-800">{sent}</span>, we&apos;ve sent
-          a link to reset your password.
+          {sent.emailDeliveryConfigured
+            ? `If an account exists for ${sent.email}, a reset link has been sent.`
+            : sent.message}
         </p>
         <Link
           href="/login"
@@ -60,8 +68,24 @@ export function ForgotForm() {
 
       <form
         onSubmit={handleSubmit(async (values) => {
-          await new Promise((resolve) => setTimeout(resolve, 700));
-          setSent(values.email);
+          setServerError(null);
+          try {
+            const result = await apiRequest<{ message: string; emailDeliveryConfigured: boolean }>("/auth/forgot-password", {
+              method: "POST",
+              authenticated: false,
+              body: values,
+            });
+            setSent({
+              email: values.email,
+              message: result.message,
+              emailDeliveryConfigured: result.emailDeliveryConfigured,
+            });
+          } catch (error) {
+            setServerError(
+              error instanceof Error ? error.message : "Unable to send a reset link."
+            );
+            return;
+          }
         })}
         className="mt-5 space-y-4"
       >
@@ -74,6 +98,11 @@ export function ForgotForm() {
             {...register("email")}
           />
         </Field>
+        {serverError ? (
+          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+            {serverError}
+          </p>
+        ) : null}
         <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
           {isSubmitting ? (
             <>

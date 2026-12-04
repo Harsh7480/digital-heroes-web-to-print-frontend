@@ -1,156 +1,257 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Download,
   FileText,
   FolderOpen,
+  LoaderCircle,
   RefreshCw,
   Search,
-  Trash2,
-  Upload,
-  UploadCloud,
 } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
-import { productionFiles as seedFiles } from "@/lib/data";
-import type { ProductionFile } from "@/lib/types";
+import { apiRequest, downloadPrivateFile } from "@/lib/api";
+import { useAuth } from "@/lib/store/auth-context";
 import { cn, formatDate } from "@/lib/utils";
 
-const typeStyles: Record<ProductionFile["type"], string> = {
-  PDF: "bg-rose-50 text-rose-600",
-  PNG: "bg-sky-50 text-sky-600",
-  AI: "bg-violet-50 text-violet-600",
-  CSV: "bg-emerald-50 text-emerald-600",
-};
+const filters = ["All", "Ready", "Processing", "Flagged", "Failed"] as const;
+type FileStatus = "processing" | "ready" | "failed" | "flagged";
 
-const filters = ["All", "Ready", "Processing", "Flagged"] as const;
+interface BackendOrder {
+  id: string;
+  orderNumber: string;
+  status: string;
+  createdAt: string;
+  items: Array<{ productName?: string; quantity: number }>;
+}
+
+interface ProductionFile {
+  id: string;
+  orderId: string;
+  fileName: string;
+  fileType: "pdf" | "png";
+  sizeBytes: number;
+  status: FileStatus;
+  createdAt: string;
+  downloadUrl: string;
+}
+
+interface OrderFiles {
+  order: BackendOrder;
+  files: ProductionFile[];
+}
+
+function isGeneratable(status: string) {
+  return ["paid", "in_production", "shipped", "delivered"].includes(status);
+}
+
+function displayFileStatus(status: FileStatus) {
+  return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+function formatBytes(size: number) {
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export default function ProductionFilesPage() {
-  const [list, setList] = useState<ProductionFile[]>(seedFiles);
+  const { user, ready } = useAuth();
+  const [orders, setOrders] = useState<OrderFiles[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [generatingOrderId, setGeneratingOrderId] = useState<string | null>(null);
+  const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<(typeof filters)[number]>("All");
-  const [notice, setNotice] = useState<string | null>(null);
 
+  const loadData = useCallback(async () => {
+    if (!ready) return;
+    if (!user || user.role !== "admin") {
+      setOrders([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    try {
+      const backendOrders = await apiRequest<BackendOrder[]>("/admin/orders?limit=100");
+      const fileErrors: string[] = [];
+      const results = await Promise.all(
+        backendOrders.map(async (order): Promise<OrderFiles> => {
+          try {
+            const files = await apiRequest<ProductionFile[]>(
+              `/production-files/order/${order.id}`
+            );
+            return { order, files };
+          } catch (fileError) {
+            fileErrors.push(fileError instanceof Error ? fileError.message : "Unknown file-list error");
+            return { order, files: [] };
+          }
+        })
+      );
+      setOrders(results);
+      if (fileErrors.length) {
+        setError(`Some file records could not be loaded: ${fileErrors[0]}`);
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Production files could not be loaded.");
+    } finally {
+      setLoading(false);
+    }
+  }, [ready, user]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const files = useMemo(
+    () =>
+      orders.flatMap(({ order, files: orderFiles }) =>
+        orderFiles.map((file) => ({ ...file, orderNumber: order.orderNumber }))
+      ),
+    [orders]
+  );
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return list.filter((file) => {
-      if (filter !== "All" && file.status !== filter) return false;
-      if (!term) return true;
+    return files.filter((file) => {
+      if (filter !== "All" && displayFileStatus(file.status) !== filter) return false;
       return (
-        file.name.toLowerCase().includes(term) ||
-        file.orderId.toLowerCase().includes(term)
+        !term ||
+        file.fileName.toLowerCase().includes(term) ||
+        file.orderNumber.toLowerCase().includes(term)
       );
     });
-  }, [list, query, filter]);
+  }, [files, query, filter]);
 
-  const flash = (message: string) => {
-    setNotice(message);
-    window.setTimeout(() => setNotice(null), 2500);
-  };
-
-  const upload = () => {
-    const created: ProductionFile = {
-      id: `F-${Date.now()}`,
-      orderId: "DH-10490",
-      name: `new-artwork-${list.length + 1}.pdf`,
-      type: "PDF",
-      size: "8.2 MB",
-      pages: 2,
-      status: "Processing",
-      updated: new Date().toISOString().slice(0, 10),
-    };
-    setList((prev) => [created, ...prev]);
-    flash("File uploaded — running pre-flight checks");
-    window.setTimeout(() => {
-      setList((prev) =>
-        prev.map((file) => (file.id === created.id ? { ...file, status: "Ready" } : file))
-      );
-    }, 1800);
-  };
-
-  const retry = (file: ProductionFile) => {
-    setList((prev) =>
-      prev.map((item) => (item.id === file.id ? { ...item, status: "Processing" } : item))
-    );
-    flash(`Re-processing ${file.name}`);
-    window.setTimeout(() => {
-      setList((prev) =>
-        prev.map((item) => (item.id === file.id ? { ...item, status: "Ready" } : item))
-      );
-    }, 1600);
-  };
-
-  const toggleFlag = (file: ProductionFile) => {
-    setList((prev) =>
-      prev.map((item) =>
-        item.id === file.id
-          ? { ...item, status: item.status === "Flagged" ? "Ready" : "Flagged" }
-          : item
+  const generate = async (record: OrderFiles) => {
+    const hasFiles = record.files.length > 0;
+    if (
+      hasFiles &&
+      !window.confirm(
+        `Generate a new version for ${record.order.orderNumber}? Existing production files will be retained.`
       )
-    );
+    ) {
+      return;
+    }
+
+    setGeneratingOrderId(record.order.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await apiRequest<{ generated: number; status: string }>(
+        `/production-files/generate/${record.order.id}`,
+        { method: "POST", body: { force: hasFiles } }
+      );
+      setNotice(
+        `${result.generated} production files generated for ${record.order.orderNumber} (${result.status}).`
+      );
+      await loadData();
+    } catch (generationError) {
+      setError(
+        generationError instanceof Error
+          ? generationError.message
+          : "Production file generation failed."
+      );
+    } finally {
+      setGeneratingOrderId(null);
+    }
   };
 
-  const remove = (file: ProductionFile) => {
-    setList((prev) => prev.filter((item) => item.id !== file.id));
-    flash(`${file.name} deleted`);
+  const download = async (file: ProductionFile) => {
+    setDownloadingFileId(file.id);
+    setError(null);
+    try {
+      await downloadPrivateFile(file.downloadUrl, file.fileName);
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : "File download failed.");
+    } finally {
+      setDownloadingFileId(null);
+    }
   };
 
-  const download = (file: ProductionFile) => {
-    const blob = new Blob([`Digital Heroes production file ${file.id}: ${file.name}`], {
-      type: "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${file.id}-${file.name}.txt`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const ready = list.filter((file) => file.status === "Ready").length;
-  const processing = list.filter((file) => file.status === "Processing").length;
-  const flagged = list.filter((file) => file.status === "Flagged").length;
+  const readyCount = files.filter((file) => file.status === "ready").length;
+  const processingCount = files.filter((file) => file.status === "processing").length;
+  const flaggedCount = files.filter((file) => file.status === "flagged").length;
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Files & reports"
         title="Production files"
-        description="Pre-flight checks, artwork versions and press-ready downloads in one place."
-        action={
-          <Button onClick={upload}>
-            <Upload className="h-4 w-4" /> Upload file
-          </Button>
-        }
+        description="Generate server-rendered print files from approved designs and manage private downloads."
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Total files" value={String(list.length)} icon={FolderOpen} tone="brand" />
-        <StatCard label="Ready" value={String(ready)} icon={FolderOpen} tone="emerald" />
-        <StatCard label="Processing" value={String(processing)} icon={RefreshCw} tone="amber" />
-        <StatCard label="Flagged" value={String(flagged)} icon={FolderOpen} tone="rose" />
+        <StatCard label="Total files" value={String(files.length)} icon={FolderOpen} tone="brand" />
+        <StatCard label="Ready" value={String(readyCount)} icon={FolderOpen} tone="emerald" />
+        <StatCard label="Processing" value={String(processingCount)} icon={RefreshCw} tone="amber" />
+        <StatCard label="Flagged" value={String(flaggedCount)} icon={FolderOpen} tone="rose" />
       </div>
 
+      {error ? (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      ) : null}
       {notice ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800">
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           {notice}
         </div>
       ) : null}
 
-      <button
-        type="button"
-        onClick={upload}
-        className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white p-8 text-center transition hover:border-brand-400 hover:bg-brand-50/30"
-      >
-        <span className="grid h-11 w-11 place-items-center rounded-full bg-brand-50 text-brand-600">
-          <UploadCloud className="h-5 w-5" />
-        </span>
-        <span className="text-sm font-semibold text-slate-800">Drop artwork here or click to upload</span>
-        <span className="text-xs text-slate-400">PDF, PNG, AI or CSV up to 200 MB</span>
-      </button>
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div>
+          <h2 className="font-semibold text-slate-900">Production queue</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Exact product dimensions, bleed and safe margins must be confirmed by an administrator before generation.
+          </p>
+        </div>
+        {orders.map((record) => (
+          <div
+            key={record.order.id}
+            className="flex flex-col gap-3 rounded-xl border border-slate-100 p-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="min-w-0">
+              <p className="font-mono text-xs font-semibold text-slate-700">
+                {record.order.orderNumber}
+              </p>
+              <p className="mt-1 truncate text-sm text-slate-600">
+                {record.order.items.map((item) => item.productName || "Print product").join(", ")}
+              </p>
+              <p className="text-xs capitalize text-slate-400">{record.order.status.replaceAll("_", " ")}</p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                !isGeneratable(record.order.status) ||
+                generatingOrderId === record.order.id
+              }
+              onClick={() => void generate(record)}
+              title={
+                isGeneratable(record.order.status)
+                  ? undefined
+                  : "Production files are available after the order is paid."
+              }
+            >
+              {generatingOrderId === record.order.id ? (
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              {record.files.length ? "Regenerate" : "Generate files"}
+            </Button>
+          </div>
+        ))}
+        {!loading && orders.length === 0 ? (
+          <p className="py-4 text-center text-sm text-slate-500">No orders are available.</p>
+        ) : null}
+      </section>
 
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:flex-row lg:items-center">
         <div className="relative flex-1">
@@ -182,16 +283,15 @@ export default function ProductionFilesPage() {
 
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] text-left text-sm">
+          <table className="w-full min-w-[760px] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/70 text-xs uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3 font-semibold">File</th>
                 <th className="px-5 py-3 font-semibold">Order</th>
                 <th className="px-5 py-3 font-semibold">Size</th>
-                <th className="px-5 py-3 font-semibold">Pages</th>
                 <th className="px-5 py-3 font-semibold">Updated</th>
                 <th className="px-5 py-3 font-semibold">Status</th>
-                <th className="px-5 py-3 text-right font-semibold">Actions</th>
+                <th className="px-5 py-3 text-right font-semibold">Download</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -199,78 +299,48 @@ export default function ProductionFilesPage() {
                 <tr key={file.id} className="transition hover:bg-slate-50">
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
-                      <span
-                        className={cn(
-                          "grid h-9 w-9 shrink-0 place-items-center rounded-lg",
-                          typeStyles[file.type]
-                        )}
-                      >
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600">
                         <FileText className="h-4 w-4" />
                       </span>
                       <div className="min-w-0">
-                        <p className="max-w-[240px] truncate font-medium text-slate-900">
-                          {file.name}
-                        </p>
-                        <p className="text-xs font-semibold text-slate-400">{file.type}</p>
+                        <p className="max-w-[240px] truncate font-medium text-slate-900">{file.fileName}</p>
+                        <p className="text-xs font-semibold uppercase text-slate-400">{file.fileType}</p>
                       </div>
                     </div>
                   </td>
                   <td className="whitespace-nowrap px-5 py-3 font-mono text-xs text-slate-600">
-                    {file.orderId}
+                    {file.orderNumber}
                   </td>
-                  <td className="whitespace-nowrap px-5 py-3 text-slate-600">{file.size}</td>
-                  <td className="px-5 py-3 text-slate-600">{file.pages}</td>
-                  <td className="whitespace-nowrap px-5 py-3 text-slate-600">
-                    {formatDate(file.updated)}
-                  </td>
+                  <td className="whitespace-nowrap px-5 py-3 text-slate-600">{formatBytes(file.sizeBytes)}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-slate-600">{formatDate(file.createdAt)}</td>
                   <td className="whitespace-nowrap px-5 py-3">
-                    <StatusBadge status={file.status} />
+                    <StatusBadge status={displayFileStatus(file.status)} />
                   </td>
-                  <td className="whitespace-nowrap px-5 py-3">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => download(file)}
-                        className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"
-                        aria-label="Download file"
-                      >
+                  <td className="whitespace-nowrap px-5 py-3 text-right">
+                    <button
+                      type="button"
+                      disabled={downloadingFileId === file.id}
+                      onClick={() => void download(file)}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50"
+                    >
+                      {downloadingFileId === file.id ? (
+                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
                         <Download className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => retry(file)}
-                        className="grid h-8 w-8 place-items-center rounded-lg text-brand-600 hover:bg-brand-50"
-                        aria-label="Re-process file"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleFlag(file)}
-                        className={cn(
-                          "grid h-8 w-8 place-items-center rounded-lg hover:bg-amber-50",
-                          file.status === "Flagged" ? "text-amber-600" : "text-slate-500"
-                        )}
-                        aria-label="Flag file"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => remove(file)}
-                        className="grid h-8 w-8 place-items-center rounded-lg text-rose-500 hover:bg-rose-50"
-                        aria-label="Delete file"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                      )}
+                      Download
+                    </button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {filtered.length === 0 ? (
+        {loading ? (
+          <p className="flex items-center justify-center gap-2 px-5 py-8 text-sm text-slate-500">
+            <LoaderCircle className="h-4 w-4 animate-spin" /> Loading production files…
+          </p>
+        ) : filtered.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-slate-500">No files match your filters.</p>
         ) : null}
       </div>

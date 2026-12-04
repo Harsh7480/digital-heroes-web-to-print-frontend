@@ -9,7 +9,13 @@ export type Category =
   | "Mugs"
   | "Packaging"
   | "Stationery"
-  | "Signage";
+  | "Signage"
+  | "Labels & Stickers"
+  | "Race & Event Numbers"
+  | "MTB Boards"
+  | "Stamps"
+  | "Trophies"
+  | "Laser-Cut Work";
 
 export interface ProductOption {
   label: string;
@@ -33,7 +39,9 @@ export interface Product {
   from: string;
   to: string;
   icon: string;
+  image?: string;
   tags: string[];
+  configurationOptions?: Record<string, ProductOption[]>;
   sizes: ProductOption[];
   stocks: ProductOption[];
   finishes: ProductOption[];
@@ -59,7 +67,9 @@ export interface CartItem {
   quantity: number;
   unitPrice: number;
   total: number;
+  configuration?: Record<string, string>;
   artwork?: string | null;
+  uploadId?: string | null;
   designId?: string | null;
 }
 
@@ -88,19 +98,6 @@ export interface Order {
   tracking?: string;
   address: string;
   payment: "Card" | "PayPal" | "Bank Transfer";
-}
-
-export interface Customer {
-  id: string;
-  name: string;
-  email: string;
-  company?: string;
-  orders: number;
-  spend: number;
-  joined: string;
-  status: "Active" | "Inactive" | "VIP";
-  from: string;
-  to: string;
 }
 
 export type DesignStatus = "Draft" | "In Review" | "Approved" | "Rejected";
@@ -139,6 +136,7 @@ export interface GalleryItem {
   likes: number;
   from: string;
   to: string;
+  image?: string;
   tags: string[];
 }
 
@@ -146,8 +144,9 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  role: "customer" | "admin";
+  role: "customer" | "admin" | "staff";
   company?: string;
+  phone?: string;
   avatarColor: string;
 }
 
@@ -233,19 +232,39 @@ export interface Template {
 
 export interface PricingRule {
   id: string;
+  productId: string;
+  productName: string;
   name: string;
-  scope: string;
-  type: "Volume Discount" | "Surcharge" | "Fixed Price" | "Promo";
-  value: string;
+  type: "volume" | "surcharge" | "fixed" | "promo";
   minQty: number;
+  maxQty: number | null;
+  rate: number;
+  value: number;
+  description: string | null;
+  priority: number;
   active: boolean;
-  description: string;
 }
 
 export interface ProductOptionGroup {
   id: string;
   name: string;
-  type: "Size" | "Material" | "Finish" | "Turnaround" | "Orientation";
+  type:
+    | "Size"
+    | "Material"
+    | "Finish"
+    | "Turnaround"
+    | "Orientation"
+    | "Shape"
+    | "Adhesive"
+    | "Ink colour"
+    | "Numbering"
+    | "Mounting"
+    | "Handle type"
+    | "Engraving"
+    | "Ribbon"
+    | "Thickness"
+    | "Wood type"
+    | "Design";
   appliesTo: string;
   required: boolean;
   values: string[];

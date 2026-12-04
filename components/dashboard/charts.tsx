@@ -12,13 +12,18 @@ export function RevenueChart({
   data: Point[];
   id?: string;
 }) {
+  if (!data.length) {
+    return <p className="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-500">No revenue data for this period.</p>;
+  }
+
   const width = 640;
   const height = 240;
   const padX = 36;
   const padY = 28;
-  const max = Math.max(...data.map((point) => point.value)) * 1.15;
+  const max = Math.max(1, ...data.map((point) => point.value)) * 1.15;
   const innerW = width - padX * 2;
   const innerH = height - padY * 2;
+  const labelStep = Math.max(1, Math.ceil(data.length / 18));
 
   const points = data.map((point, index) => ({
     ...point,
@@ -66,15 +71,19 @@ export function RevenueChart({
       <path d={area} fill={`url(#${id}-fill)`} />
       <path d={line} fill="none" stroke={`url(#${id}-line)`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
 
-      {points.map((point) => (
-        <g key={point.label}>
+      {points.map((point, index) => (
+        <g key={`${point.label}-${index}`}>
           <circle cx={point.x} cy={point.y} r="5" fill="#fff" stroke="#4f46e5" strokeWidth="2.5" />
-          <text x={point.x} y={height - 8} textAnchor="middle" className="fill-slate-400" fontSize="10">
-            {point.label}
-          </text>
-          <text x={point.x} y={point.y - 12} textAnchor="middle" className="fill-slate-700" fontSize="9" fontWeight="700">
-            {formatCurrency(point.value)}
-          </text>
+          {index % labelStep === 0 || index === points.length - 1 ? (
+            <>
+              <text x={point.x} y={height - 8} textAnchor="middle" className="fill-slate-400" fontSize="10">
+                {point.label}
+              </text>
+              <text x={point.x} y={point.y - 12} textAnchor="middle" className="fill-slate-700" fontSize="9" fontWeight="700">
+                {formatCurrency(point.value)}
+              </text>
+            </>
+          ) : null}
         </g>
       ))}
     </svg>

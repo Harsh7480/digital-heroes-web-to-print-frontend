@@ -9,31 +9,40 @@ import {
   useState,
 } from "react";
 import type { User } from "@/lib/types";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase/client";
-
-const STORAGE_KEY = "dh_user";
+import {
+  apiRequest,
+  clearAuthSession,
+  storeAuthSession,
+} from "@/lib/api";
 const palette = ["#4f46e5", "#7c3aed", "#0d9488", "#f97316", "#db2777", "#0ea5e9"];
 
-function nameFromEmail(email: string): string {
-  const local = email.split("@")[0] ?? "Hero";
-  return local
-    .split(/[._\-+]/)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
+interface BackendUser {
+  id: string;
+  name: string;
+  email: string;
+  role: "customer" | "admin" | "staff";
+  avatarColor?: string;
+  company?: string | null;
+  phone?: string | null;
 }
 
-function buildUser(email: string, name?: string): User {
-  const lower = email.toLowerCase();
-  const role: User["role"] =
-    lower.startsWith("admin") || lower.includes("+admin") ? "admin" : "customer";
-  const sum = [...lower].reduce((acc, char) => acc + char.charCodeAt(0), 0);
+interface AuthResponse {
+  user: BackendUser;
+}
+
+function mapUser(user: BackendUser): User {
+  const colorIndex = [...user.email.toLowerCase()].reduce(
+    (sum, char) => sum + char.charCodeAt(0),
+    0
+  );
   return {
-    id: `u-${Math.abs(sum)}`,
-    name: name?.trim() || nameFromEmail(email) || "Digital Hero",
-    email,
-    role,
-    avatarColor: palette[sum % palette.length],
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    company: user.company || undefined,
+    phone: user.phone || undefined,
+    avatarColor: user.avatarColor || palette[colorIndex % palette.length],
   };
 }
 
@@ -41,9 +50,21 @@ interface AuthContextValue {
   user: User | null;
   ready: boolean;
   isAdmin: boolean;
-  login: (email: string, password: string) => Promise<User>;
-  register: (name: string, email: string, password: string) => Promise<User>;
-  logout: () => void;
+  login: (email: string, password: string, mode?: "customer" | "admin") => Promise<User>;
+  register: (
+    name: string,
+    email: string,
+    phone: string,
+    password: string,
+    company?: string
+  ) => Promise<User>;
+  updateProfile: (profile: {
+    name: string;
+    email: string;
+    company?: string;
+    phone?: string;
+  }) => Promise<User>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -53,67 +74,108 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) setUser(JSON.parse(raw) as User);
-    } catch {
-      // ignore malformed storage
-    }
-    setReady(true);
+    let active = true;
+    void apiRequest<BackendUser>("/auth/me")
+      .then((backendUser) => {
+        if (!active) return;
+        const nextUser = mapUser(backendUser);
+        storeAuthSession({ user: nextUser });
+        setUser(nextUser);
+      })
+      .catch(() => {
+        if (!active) return;
+        clearAuthSession();
+        setUser(null);
+      })
+      .finally(() => {
+        if (active) setReady(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
-    try {
-      if (user) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-      else window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // storage unavailable
-    }
-  }, [user, ready]);
+    const expire = () => setUser(null);
+    window.addEventListener("dh:auth-expired", expire);
+    return () => window.removeEventListener("dh:auth-expired", expire);
+  }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw new Error(error.message);
-    } else {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      if (password.length < 6) {
-        throw new Error("Password must be at least 6 characters.");
+  const login = useCallback(async (
+    email: string,
+    password: string,
+    mode: "customer" | "admin" = "customer"
+  ) => {
+    const authResponse = await apiRequest<AuthResponse>(
+      mode === "admin" ? "/auth/admin/login" : "/auth/login",
+      {
+        method: "POST",
+        authenticated: false,
+        body: { email, password },
       }
-    }
-    const nextUser = buildUser(email);
+    );
+    const nextUser = mapUser(authResponse.user);
+    storeAuthSession({ user: nextUser });
     setUser(nextUser);
     return nextUser;
   }, []);
 
   const register = useCallback(
-    async (name: string, email: string, password: string) => {
-      if (isSupabaseConfigured && supabase) {
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: { data: { full_name: name } },
-        });
-        if (error) throw new Error(error.message);
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        if (password.length < 6) {
-          throw new Error("Password must be at least 6 characters.");
-        }
-      }
-      const nextUser = buildUser(email, name);
+    async (name: string, email: string, phone: string, password: string, company?: string) => {
+      const response = await apiRequest<AuthResponse>("/auth/register", {
+        method: "POST",
+        authenticated: false,
+        body: { name, email, phone, password, company },
+      });
+      const nextUser = mapUser(response.user);
+      storeAuthSession({ user: nextUser });
       setUser(nextUser);
       return nextUser;
     },
     []
   );
 
-  const logout = useCallback(() => setUser(null), []);
+  const updateProfile = useCallback(async (profile: {
+    name: string;
+    email: string;
+    company?: string;
+    phone?: string;
+  }) => {
+    const backendUser = await apiRequest<BackendUser>("/auth/profile", {
+      method: "PATCH",
+      body: profile,
+    });
+    const nextUser = mapUser(backendUser);
+    storeAuthSession({ user: nextUser });
+    setUser(nextUser);
+    return nextUser;
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await apiRequest<{ revoked: boolean }>("/auth/logout", {
+        method: "POST",
+        authenticated: false,
+      });
+    } catch (error) {
+      console.error("Could not revoke the sign-in session.", error);
+    } finally {
+      clearAuthSession();
+      setUser(null);
+    }
+  }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, ready, isAdmin: user?.role === "admin", login, register, logout }),
-    [user, ready, login, register, logout]
+    () => ({
+      user,
+      ready,
+      isAdmin: user?.role === "admin",
+      login,
+      register,
+      updateProfile,
+      logout,
+    }),
+    [user, ready, login, register, updateProfile, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

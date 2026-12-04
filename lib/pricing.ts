@@ -24,11 +24,10 @@ interface BulkTier {
 }
 
 const tiers: BulkTier[] = [
-  { min: 2500, rate: 0.22, label: "2,500+ bulk rate" },
-  { min: 1000, rate: 0.18, label: "1,000+ bulk rate" },
-  { min: 500, rate: 0.12, label: "500+ bulk rate" },
-  { min: 250, rate: 0.08, label: "250+ bulk rate" },
-  { min: 100, rate: 0.04, label: "100+ volume rate" },
+  { min: 500, rate: 0.2, label: "500+ quantity discount" },
+  { min: 250, rate: 0.15, label: "250-499 quantity discount" },
+  { min: 100, rate: 0.1, label: "100-249 quantity discount" },
+  { min: 50, rate: 0.05, label: "50-99 quantity discount" },
 ];
 
 export function getTier(quantity: number): BulkTier | null {

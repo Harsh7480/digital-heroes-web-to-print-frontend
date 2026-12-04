@@ -1,8 +1,8 @@
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
   ArrowUpRight,
-  BadgeCheck,
   Check,
   Clock,
   FileCheck2,
@@ -22,7 +22,6 @@ import {
   Zap,
 } from "lucide-react";
 import { ProductCard } from "@/components/public/product-card";
-import { ProductThumb } from "@/components/public/product-thumb";
 import { ProductIcon } from "@/components/ui/product-icon";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +33,6 @@ import { categoryMeta } from "@/lib/category-meta";
 import {
   faqs,
   getFeaturedProducts,
-  getProduct,
   getTrendingProducts,
   testimonials,
 } from "@/lib/data";
@@ -113,8 +111,6 @@ const stats = [
   { value: "24h", label: "Fastest rush turnaround" },
 ];
 
-const heroProduct = getProduct("premium-business-cards")!;
-
 export default function HomePage() {
   const featured = getFeaturedProducts().slice(0, 4);
   const trending = getTrendingProducts().slice(0, 4);
@@ -122,20 +118,16 @@ export default function HomePage() {
   return (
     <>
       {/* Hero */}
-      <section className="relative overflow-hidden border-b border-slate-200/70 bg-gradient-to-b from-white via-brand-50/40 to-slate-50">
-        <div className="absolute inset-0 bg-grid opacity-40" />
-        <div className="absolute -left-24 top-0 h-72 w-72 rounded-full bg-brand-300/30 blur-3xl" />
-        <div className="absolute -right-16 top-24 h-80 w-80 rounded-full bg-accent-300/30 blur-3xl" />
-        <div className="container-page relative grid items-center gap-12 py-16 lg:grid-cols-2 lg:py-24">
+      <section className="relative overflow-hidden border-b border-slate-200/70 bg-gradient-to-b from-brand-50/70 via-white to-slate-50">
+        <div className="absolute inset-0 bg-grid opacity-30" />
+        <div className="absolute -left-24 -top-10 h-80 w-80 rounded-full bg-brand-300/30 blur-3xl" />
+        <div className="absolute -right-20 top-20 h-96 w-96 rounded-full bg-accent-300/25 blur-3xl" />
+        <div className="container-page relative grid items-center gap-12 py-16 lg:grid-cols-[1.05fr_1fr] lg:gap-16 lg:py-24">
           <div>
-            <Eyebrow>
-              <Sparkles className="h-3.5 w-3.5" /> The complete web-to-print platform
-            </Eyebrow>
-            <h1 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
+            <h1 className="mt-6 text-4xl font-black leading-[1.05] tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
               Print that makes
               <br />
-              your brand a{" "}
-              <span className="text-gradient">hero.</span>
+              your brand a <span className="text-gradient">hero.</span>
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-600">
               Design, customise and order premium print from one beautifully
@@ -153,89 +145,33 @@ export default function HomePage() {
                 Browse products
               </Link>
             </div>
-            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-slate-600">
-              <span className="flex items-center gap-1.5">
-                <Rating value={4.9} /> from 4,200+ reviews
+            <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm text-slate-600">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Rating value={4.9} /> 4.9 from 4,200+ reviews
               </span>
+              <span className="hidden h-4 w-px bg-slate-300 sm:block" />
               <span className="flex items-center gap-1.5">
-                <Check className="h-4 w-4 text-emerald-600" /> No account needed to design
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Check className="h-4 w-4 text-emerald-600" /> Free UK delivery over $75
+                <Check className="h-4 w-4 text-emerald-600" /> Free proof on every order
               </span>
             </div>
           </div>
 
-          <div className="relative mx-auto w-full max-w-md lg:max-w-none">
-            <div className="relative rounded-[2rem] border border-white/60 bg-white/70 p-4 shadow-glow backdrop-blur-xl">
-              <div className="flex items-center justify-between px-2 pb-3">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                  Live preview
-                </span>
-                <span className="rounded-full bg-slate-900 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">
-                  Premium
-                </span>
-              </div>
-              <div className="relative overflow-hidden rounded-2xl">
-                <ProductThumb
-                  icon={heroProduct.icon}
-                  from={heroProduct.from}
-                  to={heroProduct.to}
-                  className="aspect-[4/3] w-full"
+          <div className="relative mx-auto w-full max-w-xl lg:max-w-none">
+            <div
+              className="absolute -inset-6 rounded-[2.75rem] bg-gradient-to-tr from-brand-300/30 via-accent-200/30 to-transparent blur-2xl"
+              aria-hidden="true"
+            />
+            <div className="relative overflow-hidden rounded-[2rem] border border-white/70 bg-white/70 p-2 shadow-glow backdrop-blur-xl">
+              <div className="relative overflow-hidden rounded-[1.55rem]">
+                <Image
+                  src="/hero-img.png"
+                  alt="Custom print products preview"
+                  width={2752}
+                  height={1536}
+                  priority
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  className="h-auto w-full"
                 />
-                <div className="absolute inset-0 flex flex-col justify-between p-5">
-                  <div className="flex justify-between">
-                    <span className="rounded-md bg-white/90 px-2 py-1 text-[10px] font-bold uppercase tracking-widest text-slate-800">
-                      Aurora Coffee
-                    </span>
-                    <Sparkles className="h-4 w-4 text-white/80" />
-                  </div>
-                  <div>
-                    <p className="text-2xl font-black tracking-tight text-white drop-shadow">
-                      Your brand here.
-                    </p>
-                    <p className="text-xs font-medium text-white/80">
-                      350gsm · soft touch · spot UV
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 grid grid-cols-3 gap-2">
-                {[
-                  { k: "Size", v: '3.5" × 2"' },
-                  { k: "Qty", v: "500" },
-                  { k: "Total", v: "$118.50" },
-                ].map((item) => (
-                  <div key={item.k} className="rounded-xl bg-slate-50 p-2.5 text-center">
-                    <p className="text-[10px] uppercase tracking-wide text-slate-400">
-                      {item.k}
-                    </p>
-                    <p className="text-sm font-bold text-slate-900">{item.v}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="absolute -left-4 top-24 hidden rounded-2xl border border-slate-100 bg-white p-3 shadow-soft sm:block">
-              <div className="flex items-center gap-2">
-                <span className="grid h-9 w-9 place-items-center rounded-full bg-emerald-50">
-                  <BadgeCheck className="h-5 w-5 text-emerald-600" />
-                </span>
-                <div>
-                  <p className="text-xs font-bold text-slate-900">Proof approved</p>
-                  <p className="text-[10px] text-slate-500">by Amara O. · 2m ago</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="absolute -right-3 bottom-16 hidden items-center gap-2 rounded-2xl border border-slate-100 bg-white p-3 shadow-soft sm:flex">
-              <span className="grid h-9 w-9 place-items-center rounded-full bg-brand-50">
-                <Truck className="h-5 w-5 text-brand-600" />
-              </span>
-              <div>
-                <p className="text-xs font-bold text-slate-900">Express dispatch</p>
-                <p className="text-[10px] text-slate-500">Arrives in 3 days</p>
               </div>
             </div>
           </div>
@@ -269,7 +205,6 @@ export default function HomePage() {
       {/* Categories */}
       <section className="container-page py-16 lg:py-20">
         <SectionHeading
-          eyebrow={<Eyebrow>Shop by category</Eyebrow>}
           title="Everything your brand needs, in print"
           description="Eleven product divisions, one production platform. Pick a category to start customising with live pricing."
           action={
@@ -312,7 +247,6 @@ export default function HomePage() {
       <section className="border-y border-slate-200 bg-white py-16 lg:py-20">
         <div className="container-page">
           <SectionHeading
-            eyebrow={<Eyebrow>Most loved</Eyebrow>}
             title="Bestsellers, ready to customise"
             description="The products our customers reorder again and again — with full design control and volume pricing."
             action={
@@ -338,7 +272,6 @@ export default function HomePage() {
       <section id="how-it-works" className="container-page py-16 lg:py-24">
         <SectionHeading
           align="center"
-          eyebrow={<Eyebrow>How it works</Eyebrow>}
           title="From idea to doorstep in four steps"
           description="A guided web-to-print flow that removes the guesswork — and the back-and-forth with a print shop."
         />
@@ -371,9 +304,6 @@ export default function HomePage() {
         <div className="absolute -right-10 bottom-0 h-72 w-72 rounded-full bg-accent-500/20 blur-3xl" />
         <div className="container-page relative grid items-center gap-12 lg:grid-cols-2">
           <div>
-            <Eyebrow className="bg-white/10 text-brand-200 ring-white/15">
-              <Sparkles className="h-3.5 w-3.5" /> Design Studio
-            </Eyebrow>
             <h2 className="mt-5 text-3xl font-bold tracking-tight text-white sm:text-4xl">
               Design like a pro — right in your browser
             </h2>
@@ -478,7 +408,6 @@ export default function HomePage() {
       {/* Trending */}
       <section className="container-page py-16 lg:py-20">
         <SectionHeading
-          eyebrow={<Eyebrow>Trending now</Eyebrow>}
           title="Fresh picks from the print floor"
           description="Popular right now across small businesses, studios and event teams."
           action={
@@ -504,7 +433,6 @@ export default function HomePage() {
         <div className="container-page">
           <SectionHeading
             align="center"
-            eyebrow={<Eyebrow>Why Digital Heroes</Eyebrow>}
             title="Built for brands that take print seriously"
             description="A print partner that behaves like part of your team — accurate, accountable and fast."
           />
@@ -543,7 +471,6 @@ export default function HomePage() {
       <section className="container-page py-16 lg:py-20">
         <SectionHeading
           align="center"
-          eyebrow={<Eyebrow>Loved by founders</Eyebrow>}
           title="Don't just take our word for it"
           description="Thousands of small businesses trust Digital Heroes with the print that represents them."
         />
@@ -580,7 +507,6 @@ export default function HomePage() {
       <section className="border-t border-slate-200 bg-white py-16 lg:py-20">
         <div className="container-page grid gap-10 lg:grid-cols-[0.8fr_1.2fr]">
           <div>
-            <Eyebrow>FAQs</Eyebrow>
             <h2 className="mt-4 text-3xl font-bold tracking-tight text-slate-900">
               Questions, answered
             </h2>
@@ -620,9 +546,6 @@ export default function HomePage() {
           <div className="absolute -left-10 -top-10 h-40 w-40 rounded-full bg-white/10 blur-2xl" />
           <div className="absolute -bottom-12 -right-6 h-52 w-52 rounded-full bg-white/10 blur-2xl" />
           <div className="relative mx-auto max-w-2xl">
-            <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-white ring-1 ring-inset ring-white/20">
-              <Printer className="h-3.5 w-3.5" /> Ready when you are
-            </span>
             <h2 className="mt-5 text-3xl font-black tracking-tight text-white sm:text-4xl">
               Your next print run starts here
             </h2>
@@ -633,21 +556,13 @@ export default function HomePage() {
             <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
               <Link
                 href="/register"
-                className={buttonClasses({
-                  variant: "dark",
-                  size: "lg",
-                  className: "bg-white text-brand-700 hover:bg-brand-50",
-                })}
+                className={buttonClasses({ variant: "light", size: "lg" })}
               >
                 Create free account <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
                 href="/design-studio"
-                className={buttonClasses({
-                  variant: "outline",
-                  size: "lg",
-                  className: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white",
-                })}
+                className={buttonClasses({ variant: "outlineLight", size: "lg" })}
               >
                 Try the studio
               </Link>

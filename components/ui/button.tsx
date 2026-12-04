@@ -7,7 +7,9 @@ export type ButtonVariant =
   | "ghost"
   | "accent"
   | "danger"
-  | "dark";
+  | "dark"
+  | "light"
+  | "outlineLight";
 
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
@@ -23,6 +25,10 @@ const variantStyles: Record<ButtonVariant, string> = {
     "bg-accent-500 text-white shadow-sm hover:bg-accent-600 active:bg-accent-700",
   danger: "bg-rose-600 text-white shadow-sm hover:bg-rose-700",
   dark: "bg-slate-900 text-white shadow-sm hover:bg-slate-800",
+  light:
+    "bg-white text-brand-700 shadow-sm hover:bg-brand-50 active:bg-brand-100",
+  outlineLight:
+    "bg-white/10 text-white ring-1 ring-inset ring-white/30 backdrop-blur hover:bg-white/20 active:bg-white/25",
 };
 
 const sizeStyles: Record<ButtonSize, string> = {

@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import {
   ArrowRight,
   Check,
@@ -24,6 +25,8 @@ import { ProductThumb } from "./product-thumb";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { computePrice } from "@/lib/pricing";
+import { uploadFile } from "@/lib/api";
+import { useAuth } from "@/lib/store/auth-context";
 import { useCart } from "@/lib/store/cart-context";
 import { cn, formatCurrency } from "@/lib/utils";
 
@@ -79,13 +82,36 @@ function OptionGroup({
 
 export function Configurator({ product }: { product: Product }) {
   const { addItem } = useCart();
-  const [size, setSize] = useState(product.sizes[0].label);
-  const [stock, setStock] = useState(product.stocks[0].label);
-  const [finish, setFinish] = useState(product.finishes[0].label);
-  const [turnaround, setTurnaround] = useState(product.turnaround[0].label);
+  const { user } = useAuth();
+  const [size, setSize] = useState(product.sizes[0]?.label ?? "");
+  const [stock, setStock] = useState(product.stocks[0]?.label ?? "");
+  const [finish, setFinish] = useState(product.finishes[0]?.label ?? "");
+  const [turnaround, setTurnaround] = useState(product.turnaround[0]?.label ?? "");
+  const [additionalOptions, setAdditionalOptions] = useState<Record<string, string>>(
+    () =>
+      Object.fromEntries(
+        Object.entries(product.configurationOptions ?? {})
+          .filter(([key]) => !["size", "material", "finish", "turnaround"].includes(key))
+          .map(([key, options]) => [key, options[0]?.label ?? ""])
+      )
+  );
   const [quantity, setQuantity] = useState(product.minQty);
-  const [artwork, setArtwork] = useState<string | null>(null);
+  const [artwork, setArtwork] = useState<{ id: string; name: string; mimeType: string } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [added, setAdded] = useState(false);
+  const extraOptionGroups = Object.entries(product.configurationOptions ?? {}).filter(
+    ([key, options]) =>
+      options.length > 0 &&
+      !["size", "material", "finish", "turnaround"].includes(key)
+  );
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   const price = useMemo(
     () =>
@@ -115,7 +141,19 @@ export function Configurator({ product }: { product: Product }) {
     setAdded(false);
   };
 
+  const setAdditionalOption = (key: string, value: string) => {
+    setAdditionalOptions((current) => ({ ...current, [key]: value }));
+    setAdded(false);
+  };
+
   const handleAdd = () => {
+    const configuration = {
+      ...additionalOptions,
+      ...(size ? { size } : {}),
+      ...(stock ? { material: stock, stock } : {}),
+      ...(finish ? { finish } : {}),
+      ...(turnaround ? { turnaround } : {}),
+    };
     addItem({
       productSlug: product.slug,
       productName: product.name,
@@ -129,10 +167,57 @@ export function Configurator({ product }: { product: Product }) {
       quantity: Math.max(1, quantity || product.minQty),
       unitPrice: price.unitPrice,
       total: price.total,
-      artwork,
+      configuration,
+      artwork: artwork?.name ?? null,
+      uploadId: artwork?.id ?? null,
       designId: null,
     });
     setAdded(true);
+  };
+
+  const uploadArtwork = async (file?: File) => {
+    if (!file || uploadProgress !== null) return;
+    setUploadError(null);
+    setArtwork(null);
+    setUploadProgress(0);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (!["pdf", "ai", "png", "jpg", "jpeg", "svg"].includes(extension || "")) {
+      setUploadProgress(null);
+      setUploadError("Choose a PDF, AI, PNG, JPG, or SVG file.");
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setUploadProgress(null);
+      setUploadError("Artwork files must be 50 MB or smaller.");
+      return;
+    }
+    if (!user) {
+      setUploadProgress(null);
+      setUploadError("Sign in before uploading artwork. Your product selection will stay in the cart.");
+      return;
+    }
+
+    try {
+      const uploads = await uploadFile<Array<{ id: string; originalName: string; mimeType: string }>>(
+        "/uploads/artwork",
+        file,
+        setUploadProgress
+      );
+      const uploaded = uploads[0];
+      if (!uploaded) throw new Error("The server did not return the uploaded artwork.");
+      setArtwork({ id: uploaded.id, name: uploaded.originalName, mimeType: uploaded.mimeType });
+      if (["png", "jpg", "jpeg"].includes(extension || "")) {
+        setPreviewUrl(URL.createObjectURL(file));
+      }
+      setAdded(false);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "Artwork upload failed.");
+    } finally {
+      setUploadProgress(null);
+    }
   };
 
   return (
@@ -144,6 +229,8 @@ export function Configurator({ product }: { product: Product }) {
               icon={product.icon}
               from={product.from}
               to={product.to}
+              image={product.image}
+              label={product.name}
               className="aspect-[16/9] w-full"
             />
             <div className="absolute inset-0 flex flex-col justify-between p-6">
@@ -182,34 +269,44 @@ export function Configurator({ product }: { product: Product }) {
         </div>
 
         <div className="space-y-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <OptionGroup
+          {product.sizes.length > 0 ? <OptionGroup
             label="Size"
             icon={Ruler}
             options={product.sizes}
             value={size}
             onChange={(next) => setOption("size", next)}
-          />
-          <OptionGroup
+          /> : null}
+          {product.stocks.length > 0 ? <OptionGroup
             label="Paper / material"
             icon={Layers}
             options={product.stocks}
             value={stock}
             onChange={(next) => setOption("stock", next)}
-          />
-          <OptionGroup
+          /> : null}
+          {product.finishes.length > 0 ? <OptionGroup
             label="Finish"
             icon={Palette}
             options={product.finishes}
             value={finish}
             onChange={(next) => setOption("finish", next)}
-          />
-          <OptionGroup
+          /> : null}
+          {product.turnaround.length > 0 ? <OptionGroup
             label="Turnaround"
             icon={Clock}
             options={product.turnaround}
             value={turnaround}
             onChange={(next) => setOption("turnaround", next)}
-          />
+          /> : null}
+          {extraOptionGroups.map(([key, options]) => (
+            <OptionGroup
+              key={key}
+              label={key.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())}
+              icon={Layers}
+              options={options}
+              value={additionalOptions[key] ?? ""}
+              onChange={(next) => setAdditionalOption(key, next)}
+            />
+          ))}
 
           <div className="border-t border-slate-100 pt-5">
             <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-slate-800">
@@ -284,13 +381,20 @@ export function Configurator({ product }: { product: Product }) {
             </p>
             {artwork ? (
               <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3.5 py-2.5 ring-1 ring-inset ring-emerald-200">
+                {previewUrl ? (
+                  <Image src={previewUrl} alt="" width={48} height={48} unoptimized className="mr-3 h-12 w-12 rounded-lg object-cover" />
+                ) : null}
                 <span className="flex items-center gap-2 truncate text-sm font-medium text-emerald-800">
                   <FileCheck2 className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{artwork}</span>
+                  <span className="truncate">{artwork.name}</span>
                 </span>
                 <button
                   type="button"
-                  onClick={() => setArtwork(null)}
+                  onClick={() => {
+                    setArtwork(null);
+                    if (previewUrl) URL.revokeObjectURL(previewUrl);
+                    setPreviewUrl(null);
+                  }}
                   className="rounded-full p-1 text-emerald-700 hover:bg-emerald-100"
                   aria-label="Remove file"
                 >
@@ -298,28 +402,44 @@ export function Configurator({ product }: { product: Product }) {
                 </button>
               </div>
             ) : (
-              <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center transition hover:border-brand-400 hover:bg-brand-50/40">
+              <label
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  void uploadArtwork(event.dataTransfer.files[0]);
+                }}
+                className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center transition hover:border-brand-400 hover:bg-brand-50/40"
+              >
                 <Upload className="h-6 w-6 text-slate-400" />
                 <span className="mt-2 text-sm font-medium text-slate-700">
                   Drop a file or click to upload
                 </span>
                 <span className="mt-0.5 text-xs text-slate-400">
-                  PDF, AI, EPS, PNG or JPG · up to 200MB
+                  PDF, AI, PNG, JPG or SVG · up to 50 MB
                 </span>
                 <input
                   type="file"
                   className="sr-only"
-                  accept=".pdf,.ai,.eps,.png,.jpg,.jpeg,.svg"
+                  accept=".pdf,.ai,.png,.jpg,.jpeg,.svg"
+                  disabled={uploadProgress !== null}
                   onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) {
-                      setArtwork(file.name);
-                      setAdded(false);
-                    }
+                    void uploadArtwork(event.target.files?.[0]);
+                    event.currentTarget.value = "";
                   }}
                 />
               </label>
             )}
+            {uploadProgress !== null ? (
+              <div className="mt-2" aria-live="polite">
+                <div className="flex justify-between text-xs text-slate-500">
+                  <span>Uploading artwork…</span><span>{uploadProgress}%</span>
+                </div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                  <div className="h-full bg-brand-600 transition-all" style={{ width: `${uploadProgress}%` }} />
+                </div>
+              </div>
+            ) : null}
+            {uploadError ? <p role="alert" className="mt-2 text-xs font-medium text-rose-700">{uploadError}</p> : null}
             <Link
               href={`/design-studio/${product.slug}`}
               className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline"
@@ -336,9 +456,9 @@ export function Configurator({ product }: { product: Product }) {
           <div className="mt-4 space-y-2 text-sm">
             <Row label="Product" value={product.name} />
             <Row label="Size" value={size} />
-            <Row label="Stock" value={stock} />
-            <Row label="Finish" value={finish} />
-            <Row label="Turnaround" value={turnaround} />
+            {stock ? <Row label="Material" value={stock} /> : null}
+            {finish ? <Row label="Finish" value={finish} /> : null}
+            {turnaround ? <Row label="Turnaround" value={turnaround} /> : null}
             <Row label="Quantity" value={`${Math.max(1, quantity).toLocaleString()} ${product.unit}s`} />
           </div>
 

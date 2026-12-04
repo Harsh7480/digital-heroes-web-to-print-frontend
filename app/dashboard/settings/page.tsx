@@ -130,7 +130,8 @@ export default function SettingsPage() {
             </h2>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field label="Currency" htmlFor="settings-currency">
-                <Select id="settings-currency" defaultValue="USD">
+                <Select id="settings-currency" defaultValue="INR">
+                  <option value="INR">INR — Indian Rupee</option>
                   <option value="USD">USD — US Dollar</option>
                   <option value="GBP">GBP — British Pound</option>
                   <option value="EUR">EUR — Euro</option>

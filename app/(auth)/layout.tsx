@@ -21,9 +21,6 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         </div>
 
         <div className="relative max-w-md">
-          <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-brand-200 ring-1 ring-inset ring-white/15">
-            <Sparkles className="h-3.5 w-3.5" /> Web-to-print, simplified
-          </span>
           <h1 className="mt-5 text-4xl font-black leading-tight tracking-tight text-white">
             Print that makes your brand a hero.
           </h1>

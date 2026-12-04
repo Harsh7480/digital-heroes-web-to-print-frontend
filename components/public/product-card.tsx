@@ -15,6 +15,8 @@ export function ProductCard({ product }: { product: Product }) {
           icon={product.icon}
           from={product.from}
           to={product.to}
+          image={product.image}
+          label={product.name}
           className="aspect-[4/3] w-full"
           iconClassName="transition-transform duration-500 group-hover:scale-110"
         />
@@ -33,10 +35,14 @@ export function ProductCard({ product }: { product: Product }) {
           <span className="text-xs font-semibold uppercase tracking-wide text-brand-600">
             {product.category}
           </span>
-          <span className="flex items-center gap-1 text-xs font-semibold text-slate-600">
-            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-            {product.rating}
-          </span>
+          {product.reviews > 0 ? (
+            <span className="flex items-center gap-1 text-xs font-semibold text-slate-600">
+              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+              {product.rating}
+            </span>
+          ) : (
+            <span className="text-xs font-semibold text-slate-500">New</span>
+          )}
         </div>
         <h3 className="mt-1.5 text-lg font-bold text-slate-900 group-hover:text-brand-700">
           {product.name}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -10,6 +10,7 @@ import {
   Bell,
   Factory,
   FileCheck2,
+  FileImage,
   FileSpreadsheet,
   FolderOpen,
   LayoutDashboard,
@@ -20,9 +21,11 @@ import {
   Palette,
   Plus,
   Receipt,
+  Ruler,
   Search,
   Settings,
   ShoppingBag,
+  Tags,
   SlidersHorizontal,
   Store,
   User,
@@ -32,7 +35,6 @@ import {
 import { Logo } from "./logo";
 import { Avatar } from "@/components/ui/avatar";
 import { useAuth } from "@/lib/store/auth-context";
-import { productionJobs, proofs } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -44,15 +46,13 @@ type NavItem = {
 
 type NavGroup = { title: string; items: NavItem[] };
 
-const waitingProofs = proofs.filter((proof) => proof.status === "Awaiting Approval").length;
-const activeProduction = productionJobs.filter((job) => job.stage !== "Completed").length;
-
 const customerGroups: NavGroup[] = [
   {
     title: "Account",
     items: [
       { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
       { href: "/dashboard/orders", label: "My Orders", icon: ShoppingBag },
+      { href: "/dashboard/artwork", label: "Artwork Library", icon: FileImage },
       { href: "/dashboard/designs", label: "Saved Designs", icon: Palette },
       { href: "/dashboard/proofs", label: "Active Proofs", icon: FileCheck2, badge: 1 },
       { href: "/dashboard/invoices", label: "Invoices", icon: Receipt },
@@ -68,13 +68,16 @@ const adminGroups: NavGroup[] = [
     items: [
       { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
       { href: "/admin/orders", label: "Orders", icon: ShoppingBag },
-      { href: "/admin/production", label: "Production", icon: Factory, badge: activeProduction },
+      { href: "/admin/artwork", label: "Artwork Review", icon: FileImage },
+      { href: "/admin/production", label: "Production", icon: Factory },
     ],
   },
   {
     title: "Catalogue",
     items: [
       { href: "/admin/products", label: "Products", icon: Package },
+      { href: "/admin/categories", label: "Categories", icon: Tags },
+      { href: "/admin/print-specifications", label: "Print Specifications", icon: Ruler },
       { href: "/admin/product-options", label: "Product Options", icon: SlidersHorizontal },
       { href: "/admin/pricing", label: "Pricing Rules", icon: BadgePercent },
       { href: "/admin/templates", label: "Templates", icon: LayoutTemplate },
@@ -87,7 +90,7 @@ const adminGroups: NavGroup[] = [
   {
     title: "Files & reports",
     items: [
-      { href: "/admin/proofs", label: "Proof Management", icon: FileCheck2, badge: waitingProofs },
+      { href: "/admin/proofs", label: "Proof Management", icon: FileCheck2 },
       { href: "/admin/files", label: "Production Files", icon: FolderOpen },
       { href: "/admin/csv", label: "CSV Processing", icon: FileSpreadsheet },
       { href: "/admin/reports", label: "Reports", icon: BarChart3 },
@@ -105,29 +108,36 @@ export function DashboardShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout } = useAuth();
+  const { user, ready, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const isAdminLogin = variant === "admin" && pathname === "/admin/login";
+  const hasAccess =
+    variant === "admin" ? user?.role === "admin" : user?.role === "customer";
+
+  useEffect(() => {
+    if (!ready || isAdminLogin) return;
+    if (!user) {
+      router.replace(variant === "admin" ? "/admin/login" : "/login");
+    } else if (variant === "admin" && user.role !== "admin") {
+      router.replace(user.role === "customer" ? "/dashboard" : "/");
+    } else if (variant === "customer" && user.role !== "customer") {
+      router.replace(user.role === "admin" ? "/admin" : "/");
+    }
+  }, [ready, isAdminLogin, user, variant, router]);
+
+  if (isAdminLogin) return <>{children}</>;
+  if (!ready || !hasAccess || !user) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-slate-50 text-sm font-medium text-slate-500">
+        Verifying your account…
+      </div>
+    );
+  }
 
   const groups = variant === "admin" ? adminGroups : customerGroups;
   const base = variant === "admin" ? "/admin" : "/dashboard";
-
-  const displayUser =
-    user ??
-    (variant === "admin"
-      ? {
-          id: "demo-admin",
-          name: "Admin User",
-          email: "admin@digitalheroes.print",
-          role: "admin" as const,
-          avatarColor: "#4f46e5",
-        }
-      : {
-          id: "demo-customer",
-          name: "Amara Okafor",
-          email: "amara@auroracoffee.com",
-          role: "customer" as const,
-          avatarColor: "#f97316",
-        });
+  const displayUser = user;
 
   const flat = groups.flatMap((group) => group.items);
   const match = flat
@@ -212,8 +222,7 @@ export function DashboardShell({
             <button
               type="button"
               onClick={() => {
-                logout();
-                router.push("/");
+                void logout().then(() => router.push("/"));
               }}
               className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
               aria-label="Sign out"
@@ -303,21 +312,6 @@ export function DashboardShell({
         </header>
 
         <main className="px-4 py-6 sm:px-6 lg:px-8">
-          {!user ? (
-            <div className="mb-5 flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between">
-              <p>
-                You&apos;re previewing the demo{" "}
-                <span className="font-semibold capitalize">{variant}</span> account as{" "}
-                <span className="font-semibold">{displayUser.name}</span>.
-              </p>
-              <Link
-                href="/login"
-                className="w-fit rounded-lg bg-amber-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-900"
-              >
-                Sign in
-              </Link>
-            </div>
-          ) : null}
           {children}
         </main>
       </div>

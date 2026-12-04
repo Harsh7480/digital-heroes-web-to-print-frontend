@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowDown,
@@ -11,6 +11,7 @@ import {
   Download,
   ImagePlus,
   Layers,
+  Minus,
   MousePointer2,
   Palette,
   Redo2,
@@ -27,17 +28,22 @@ import {
 import { Button, buttonClasses } from "@/components/ui/button";
 import { products } from "@/lib/data";
 import { computePrice } from "@/lib/pricing";
+import { apiRequest, fetchPrivateFile, uploadFile } from "@/lib/api";
+import { getDesignMetrics, type DesignMetrics } from "@/lib/design-metrics";
+import { useAuth } from "@/lib/store/auth-context";
 import { useCart } from "@/lib/store/cart-context";
-import { useDesigns } from "@/lib/store/designs-context";
 import { cn, formatCurrency } from "@/lib/utils";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 interface SelectedProps {
+  uid: string;
   type: string;
   text: string;
   fill: string;
   fontSize: number;
+  fontFamily: string;
+  textAlign: string;
   opacity: number;
   rotation: number;
 }
@@ -48,8 +54,131 @@ interface LayerInfo {
   label: string;
 }
 
-const CANVAS_WIDTH = 720;
-const CANVAS_HEIGHT = 460;
+interface DesignRecord {
+  id: string;
+  name: string;
+  productId: string | null;
+  productSlug?: string | null;
+  productName?: string | null;
+  canvasJson: Record<string, any>;
+  canvasWidth: number | null;
+  canvasHeight: number | null;
+  printableArea: Record<string, any>;
+  assets: string[];
+  thumbnailUrl: string | null;
+  updatedAt?: string;
+}
+
+interface ProductRecord {
+  id: string;
+}
+
+interface UploadedAsset {
+  id: string;
+  downloadUrl: string;
+}
+
+function configureArtboard(canvas: any, metrics: DesignMetrics, fabric: any): void {
+  canvas.getObjects()
+    .filter((object: any) => object.get("printGuide"))
+    .forEach((object: any) => canvas.remove(object));
+  canvas.setDimensions({ width: metrics.canvasWidth, height: metrics.canvasHeight });
+  canvas.backgroundColor = "#ffffff";
+
+  const scale = metrics.pixelsPerMm;
+  const bleed = metrics.bleedMm * scale;
+  const safe = (metrics.bleedMm + metrics.safeMarginMm) * scale;
+  const trimWidth = metrics.widthMm * scale;
+  const trimHeight = metrics.heightMm * scale;
+  const guideOptions = {
+    fill: "transparent",
+    selectable: false,
+    evented: false,
+    excludeFromExport: true,
+    printGuide: true,
+    uid: "guide",
+  };
+  const makeGuide = (shape: "rect" | "circle", inset: number, color: string, dash: number[]) => {
+    const options = {
+      ...guideOptions,
+      left: inset,
+      top: inset,
+      width: shape === "rect" ? trimWidth - (inset - bleed) * 2 : undefined,
+      height: shape === "rect" ? trimHeight - (inset - bleed) * 2 : undefined,
+      radius:
+        shape === "circle"
+          ? Math.max(0, Math.min(trimWidth, trimHeight) / 2 - (inset - bleed))
+          : undefined,
+      stroke: color,
+      strokeWidth: 1.5,
+      strokeDashArray: dash,
+    };
+    return shape === "circle"
+      ? new fabric.Circle(options)
+      : new fabric.Rect({
+          ...options,
+          rx: 0,
+          ry: 0,
+        });
+  };
+
+  const trimShape = metrics.trimShape === "circle" ? "circle" : "rect";
+  canvas.add(makeGuide(trimShape, bleed, "#f97316", [4, 4]));
+  canvas.add(makeGuide(trimShape, safe, "#6366f1", [7, 6]));
+  canvas.requestRenderAll();
+}
+
+function constrainObject(canvas: any, object: any): void {
+  let bounds = object.getBoundingRect();
+  const scale = Math.min(
+    1,
+    canvas.getWidth() / Math.max(1, bounds.width),
+    canvas.getHeight() / Math.max(1, bounds.height)
+  );
+  if (scale < 1) {
+    object.scaleX = (object.scaleX ?? 1) * scale;
+    object.scaleY = (object.scaleY ?? 1) * scale;
+    object.setCoords();
+    bounds = object.getBoundingRect();
+  }
+  const deltaX =
+    bounds.left < 0
+      ? -bounds.left
+      : bounds.left + bounds.width > canvas.getWidth()
+        ? canvas.getWidth() - bounds.left - bounds.width
+        : 0;
+  const deltaY =
+    bounds.top < 0
+      ? -bounds.top
+      : bounds.top + bounds.height > canvas.getHeight()
+        ? canvas.getHeight() - bounds.top - bounds.height
+        : 0;
+  if (deltaX || deltaY) {
+    object.set({ left: (object.left ?? 0) + deltaX, top: (object.top ?? 0) + deltaY });
+    object.setCoords();
+  }
+}
+
+function rescaleDesignObjects(
+  canvasJson: Record<string, any>,
+  scaleX: number,
+  scaleY: number
+): void {
+  if (!Array.isArray(canvasJson.objects)) return;
+  const scaleUniform = (scaleX + scaleY) / 2;
+  for (const object of canvasJson.objects) {
+    if (!object || object.uid === "guide") continue;
+    for (const key of ["left", "width", "x1", "x2", "rx"]) {
+      if (typeof object[key] === "number") object[key] *= scaleX;
+    }
+    for (const key of ["top", "height", "y1", "y2", "ry"]) {
+      if (typeof object[key] === "number") object[key] *= scaleY;
+    }
+    for (const key of ["radius", "fontSize", "strokeWidth"]) {
+      if (typeof object[key] === "number") object[key] *= scaleUniform;
+    }
+  }
+}
 
 function uid(): string {
   return Math.random().toString(36).slice(2, 9);
@@ -59,34 +188,64 @@ function labelFor(type: string): string {
   if (type === "textbox" || type === "i-text" || type === "text") return "Text";
   if (type === "rect") return "Rectangle";
   if (type === "circle") return "Circle";
+  if (type === "line") return "Line";
   if (type === "image") return "Image";
   return "Object";
 }
 
-export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
+export function DesignStudio({
+  initialSlug,
+  initialDesignId,
+}: {
+  initialSlug?: string;
+  initialDesignId?: string;
+}) {
   const canvasEl = useRef<HTMLCanvasElement>(null);
+  const canvasStageRef = useRef<HTMLDivElement>(null);
+  const resizePreviewRef = useRef<(activeMetrics: DesignMetrics) => void>(() => {});
   const fabricRef = useRef<any>(null);
+  const fabricModuleRef = useRef<any>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const historyRef = useRef<string[]>([]);
   const historyIndexRef = useRef(-1);
   const restoringRef = useRef(false);
+  const pendingFilesRef = useRef(new Map<string, File>());
+  const objectUrlsRef = useRef<string[]>([]);
+  const spacePressedRef = useRef(false);
+  const panPositionRef = useRef<{ x: number; y: number } | null>(null);
+  const designLoadStartedRef = useRef(false);
 
+  const { user, ready: authReady } = useAuth();
   const { addItem } = useCart();
-  const { saveDesign } = useDesigns();
 
   const [slug, setSlug] = useState(initialSlug ?? products[0].slug);
+  const [sizeLabel, setSizeLabel] = useState(
+    products.find((item) => item.slug === initialSlug)?.sizes[0]?.label ??
+      products[0].sizes[0].label
+  );
   const [designName, setDesignName] = useState("Untitled design");
+  const [designId, setDesignId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadingDesign, setLoadingDesign] = useState(Boolean(initialDesignId));
   const [selected, setSelected] = useState<SelectedProps | null>(null);
   const [layers, setLayers] = useState<LayerInfo[]>([]);
   const [objectCount, setObjectCount] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  const [fitScale, setFitScale] = useState(1);
+  const [zoom, setZoom] = useState(1);
   const [toast, setToast] = useState<string | null>(null);
 
   const product = products.find((item) => item.slug === slug) ?? products[0];
+  const metrics = useMemo(
+    () => getDesignMetrics(product, sizeLabel),
+    [product, sizeLabel]
+  );
+  const metricsRef = useRef(metrics);
+  metricsRef.current = metrics;
   const defaultPrice = computePrice(product, {
-    size: product.sizes[0].label,
+    size: sizeLabel,
     stock: product.stocks[0].label,
     finish: product.finishes[0].label,
     turnaround: product.turnaround[0].label,
@@ -120,10 +279,18 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
       return;
     }
     setSelected({
+      uid: String(obj.get("uid") ?? ""),
       type: obj.type,
       text: obj.type === "textbox" ? String(obj.text ?? "") : "",
-      fill: typeof obj.fill === "string" ? obj.fill : "#4f46e5",
+      fill:
+        typeof obj.fill === "string"
+          ? obj.fill
+          : typeof obj.stroke === "string"
+            ? obj.stroke
+            : "#4f46e5",
       fontSize: Number(obj.fontSize ?? 32),
+      fontFamily: String(obj.fontFamily ?? "Arial"),
+      textAlign: String(obj.textAlign ?? "left"),
       opacity: Math.round((obj.opacity ?? 1) * 100),
       rotation: Math.round(obj.angle ?? 0),
     });
@@ -132,7 +299,7 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
   const pushHistory = useCallback(() => {
     const canvas = fabricRef.current;
     if (!canvas || restoringRef.current) return;
-    const snapshot = JSON.stringify(canvas.toJSON());
+    const snapshot = JSON.stringify(canvas.toJSON(["uid", "assetUploadId", "assetPendingId"]));
     if (historyRef.current[historyIndexRef.current] === snapshot) return;
     historyRef.current = historyRef.current.slice(0, historyIndexRef.current + 1);
     historyRef.current.push(snapshot);
@@ -149,30 +316,16 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     (async () => {
       const fabric = await import("fabric");
       if (disposed || !canvasEl.current) return;
+      fabricModuleRef.current = fabric;
       canvas = new fabric.Canvas(canvasEl.current, {
         backgroundColor: "#ffffff",
         preserveObjectStacking: true,
         selection: true,
       });
-      canvas.setDimensions({ width: CANVAS_WIDTH, height: CANVAS_HEIGHT });
-
-      const guide = new fabric.Rect({
-        left: 22,
-        top: 22,
-        width: CANVAS_WIDTH - 44,
-        height: CANVAS_HEIGHT - 44,
-        fill: "transparent",
-        stroke: "#a5b4fc",
-        strokeWidth: 1.5,
-        strokeDashArray: [7, 6],
-        selectable: false,
-        evented: false,
-        excludeFromExport: true,
-      });
-      guide.set("uid", "guide");
-      canvas.add(guide);
-
       fabricRef.current = canvas;
+      restoringRef.current = true;
+      configureArtboard(canvas, metricsRef.current, fabric);
+      restoringRef.current = false;
 
       canvas.on("object:added", () => {
         refreshLayers();
@@ -182,13 +335,37 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
         refreshLayers();
         pushHistory();
       });
-      canvas.on("object:modified", () => {
+      canvas.on("object:modified", (event: any) => {
+        if (event.target) constrainObject(canvas, event.target);
         syncSelection();
         pushHistory();
       });
       canvas.on("selection:created", syncSelection);
       canvas.on("selection:updated", syncSelection);
       canvas.on("selection:cleared", () => setSelected(null));
+      canvas.on("mouse:down", (event: any) => {
+        if (!spacePressedRef.current) return;
+        const pointer = event.e as MouseEvent;
+        panPositionRef.current = { x: pointer.clientX, y: pointer.clientY };
+        canvas.selection = false;
+        canvas.setCursor("grabbing");
+      });
+      canvas.on("mouse:move", (event: any) => {
+        const position = panPositionRef.current;
+        if (!position) return;
+        const pointer = event.e as MouseEvent;
+        const transform = canvas.viewportTransform;
+        if (!transform) return;
+        transform[4] += pointer.clientX - position.x;
+        transform[5] += pointer.clientY - position.y;
+        panPositionRef.current = { x: pointer.clientX, y: pointer.clientY };
+        canvas.setViewportTransform(transform);
+      });
+      canvas.on("mouse:up", () => {
+        panPositionRef.current = null;
+        canvas.selection = true;
+        canvas.setCursor(spacePressedRef.current ? "grab" : "default");
+      });
 
       refreshLayers();
       pushHistory();
@@ -199,8 +376,52 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
       disposed = true;
       if (canvas) canvas.dispose();
       fabricRef.current = null;
+      fabricModuleRef.current = null;
     };
   }, [refreshLayers, pushHistory, syncSelection]);
+
+  useEffect(() => {
+    const canvas = fabricRef.current;
+    const fabric = fabricModuleRef.current;
+    if (!ready || !canvas || !fabric) return;
+    restoringRef.current = true;
+    configureArtboard(canvas, metrics, fabric);
+    restoringRef.current = false;
+    refreshLayers();
+  }, [metrics, ready, refreshLayers]);
+
+  useEffect(() => {
+    const canvas = fabricRef.current;
+    const stage = canvasStageRef.current;
+    if (!ready || !canvas || !stage) return;
+
+    const resizePreview = (activeMetrics = metrics) => {
+      const availableWidth = Math.max(1, stage.clientWidth - 32);
+      const fitScale = Math.min(
+        availableWidth / activeMetrics.canvasWidth,
+        720 / activeMetrics.canvasHeight
+      );
+      setFitScale(fitScale);
+      const displayScale = fitScale * zoom;
+      canvas.setDimensions(
+        {
+          width: `${Math.round(activeMetrics.canvasWidth * displayScale)}px`,
+          height: `${Math.round(activeMetrics.canvasHeight * displayScale)}px`,
+        },
+        { cssOnly: true }
+      );
+    };
+
+    resizePreviewRef.current = resizePreview;
+    const observer = new ResizeObserver(() => resizePreview());
+    observer.observe(stage);
+    resizePreview();
+
+    return () => {
+      observer.disconnect();
+      resizePreviewRef.current = () => {};
+    };
+  }, [metrics, ready, zoom]);
 
   useEffect(() => {
     if (!toast) return;
@@ -208,17 +429,111 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  useEffect(
+    () => () => {
+      objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      objectUrlsRef.current = [];
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!initialDesignId || !authReady || !ready || designLoadStartedRef.current) return;
+    if (!user) {
+      setLoadingDesign(false);
+      setToast("Sign in to reopen a saved design.");
+      return;
+    }
+
+    designLoadStartedRef.current = true;
+    void (async () => {
+      try {
+        const design = await apiRequest<DesignRecord>(`/designs/${initialDesignId}`);
+        const targetProduct =
+          products.find((item) => item.slug === design.productSlug) ?? products[0];
+        const targetSize =
+          typeof design.printableArea?.sizeLabel === "string"
+            ? design.printableArea.sizeLabel
+            : targetProduct.sizes[0].label;
+        const targetMetrics = getDesignMetrics(targetProduct, targetSize);
+        const hydratedJson = JSON.parse(JSON.stringify(design.canvasJson)) as Record<string, any>;
+        const savedPixelsPerMm = Number(design.printableArea?.pixelsPerMm);
+        const savedBleedMm = Number(design.printableArea?.bleedMm ?? 3);
+        const savedWidth =
+          Number(design.canvasWidth) ||
+          (Number(design.printableArea?.widthMm) + savedBleedMm * 2) * savedPixelsPerMm;
+        const savedHeight =
+          Number(design.canvasHeight) ||
+          (Number(design.printableArea?.heightMm) + savedBleedMm * 2) * savedPixelsPerMm;
+        if (savedWidth > 0 && savedHeight > 0) {
+          rescaleDesignObjects(
+            hydratedJson,
+            targetMetrics.canvasWidth / savedWidth,
+            targetMetrics.canvasHeight / savedHeight
+          );
+        }
+
+        for (const object of hydratedJson.objects ?? []) {
+          const assetId =
+            object.assetUploadId ??
+            (typeof object.src === "string" && object.src.startsWith("dh-upload:")
+              ? object.src.slice("dh-upload:".length)
+              : null);
+          if (!assetId) continue;
+          const blob = await fetchPrivateFile(`/uploads/${assetId}/download`);
+          const objectUrl = URL.createObjectURL(blob);
+          objectUrlsRef.current.push(objectUrl);
+          object.src = objectUrl;
+          object.assetUploadId = assetId;
+        }
+
+        setDesignId(design.id);
+        setDesignName(design.name);
+        setSlug(targetProduct.slug);
+        setSizeLabel(targetSize);
+
+        const canvas = fabricRef.current;
+        if (!canvas || !fabricModuleRef.current) {
+          throw new Error("The design canvas is not ready.");
+        }
+        restoringRef.current = true;
+        await canvas.loadFromJSON(hydratedJson);
+        configureArtboard(canvas, targetMetrics, fabricModuleRef.current);
+        resizePreviewRef.current(targetMetrics);
+        canvas.requestRenderAll();
+        restoringRef.current = false;
+        refreshLayers();
+        pushHistory();
+      } catch (error) {
+        restoringRef.current = false;
+        setToast(
+          error instanceof Error ? error.message : "Could not reopen this saved design."
+        );
+      } finally {
+        setLoadingDesign(false);
+      }
+    })();
+  }, [
+    authReady,
+    initialDesignId,
+    pushHistory,
+    ready,
+    refreshLayers,
+    user,
+    zoom,
+  ]);
+
   const addText = useCallback(async () => {
     const fabric = await import("fabric");
     const canvas = fabricRef.current;
     if (!canvas) return;
     const text = new fabric.Textbox("Double-click to edit", {
-      left: CANVAS_WIDTH / 2,
-      top: CANVAS_HEIGHT / 2,
+      left: canvas.getWidth() / 2,
+      top: canvas.getHeight() / 2,
       originX: "center",
       originY: "center",
-      width: 280,
-      fontSize: 32,
+      width: canvas.getWidth() * 0.85,
+      fontSize: Math.min(240, Math.max(12, canvas.getHeight() * 0.3)),
       fontFamily: "Inter, ui-sans-serif, sans-serif",
       fontWeight: "700",
       fill: "#0f172a",
@@ -226,39 +541,71 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     });
     text.set("uid", uid());
     canvas.add(text);
+    constrainObject(canvas, text);
     canvas.setActiveObject(text);
     canvas.requestRenderAll();
     syncSelection();
   }, [syncSelection]);
 
   const addShape = useCallback(
-    async (kind: "rect" | "circle") => {
+    async (kind: "rect" | "circle" | "line") => {
       const fabric = await import("fabric");
       const canvas = fabricRef.current;
       if (!canvas) return;
       const shape =
-        kind === "rect"
-          ? new fabric.Rect({
-              left: CANVAS_WIDTH / 2 - 80,
-              top: CANVAS_HEIGHT / 2 - 55,
-              width: 160,
-              height: 110,
-              rx: 12,
-              ry: 12,
-              fill: "#eef2ff",
-              stroke: "#4f46e5",
-              strokeWidth: 2,
-            })
+        kind === "line"
+          ? new fabric.Line(
+              (() => {
+                const lineWidth = canvas.getWidth() * 0.85;
+                return [
+                  canvas.getWidth() / 2 - lineWidth / 2,
+                  canvas.getHeight() / 2,
+                  canvas.getWidth() / 2 + lineWidth / 2,
+                  canvas.getHeight() / 2,
+                ];
+              })(),
+              { stroke: "#4f46e5", strokeWidth: (4 / 3) * metricsRef.current.pixelsPerMm }
+            )
+          : kind === "rect"
+          ? (() => {
+              const width = canvas.getWidth() * 0.78;
+              const height = canvas.getHeight() * 0.68;
+              const strokeWidth = (2 / 3) * metricsRef.current.pixelsPerMm;
+              return new fabric.Rect({
+                left: (canvas.getWidth() - width) / 2,
+                top: (canvas.getHeight() - height) / 2,
+                width,
+                height,
+                rx: 4 * metricsRef.current.pixelsPerMm,
+                ry: 4 * metricsRef.current.pixelsPerMm,
+                fill: "#eef2ff",
+                stroke: "#4f46e5",
+                strokeWidth,
+              });
+            })()
           : new fabric.Circle({
-              left: CANVAS_WIDTH / 2 - 60,
-              top: CANVAS_HEIGHT / 2 - 60,
-              radius: 60,
+              left: canvas.getWidth() / 2 - Math.min(
+                (40 / 3) * metricsRef.current.pixelsPerMm,
+                canvas.getWidth() * 0.28,
+                canvas.getHeight() * 0.4
+              ),
+              top: canvas.getHeight() / 2 - Math.min(
+                (40 / 3) * metricsRef.current.pixelsPerMm,
+                canvas.getWidth() * 0.28,
+                canvas.getHeight() * 0.4
+              ),
+              radius: Math.min(
+                (40 / 3) * metricsRef.current.pixelsPerMm,
+                canvas.getWidth() * 0.28,
+                canvas.getHeight() * 0.4
+              ),
               fill: "#fef3c7",
               stroke: "#f59e0b",
-              strokeWidth: 2,
+              strokeWidth: (2 / 3) * metricsRef.current.pixelsPerMm,
             });
       shape.set("uid", uid());
       canvas.add(shape);
+      constrainObject(canvas, shape);
       canvas.setActiveObject(shape);
       canvas.requestRenderAll();
       syncSelection();
@@ -270,22 +617,37 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
       if (!file) return;
+      const extension = file.name.split(".").pop()?.toLowerCase();
+      const allowedExtensions = ["png", "jpg", "jpeg", "svg"];
+      if (!extension || !allowedExtensions.includes(extension) || file.size > 50 * 1024 * 1024) {
+        setToast("Choose a PNG, JPG or SVG image under 50 MB.");
+        event.target.value = "";
+        return;
+      }
       const reader = new FileReader();
       reader.onload = async () => {
-        const fabric = await import("fabric");
-        const canvas = fabricRef.current;
-        if (!canvas) return;
-        const image = await fabric.FabricImage.fromURL(String(reader.result));
-        image.set("uid", uid());
-        const maxWidth = 280;
-        if ((image.width ?? 0) > maxWidth) image.scaleToWidth(maxWidth);
-        canvas.add(image);
-        canvas.centerObject(image);
-        canvas.setActiveObject(image);
-        canvas.requestRenderAll();
-        refreshLayers();
-        syncSelection();
+        try {
+          const fabric = await import("fabric");
+          const canvas = fabricRef.current;
+          if (!canvas) return;
+          const imageId = uid();
+          const image = await fabric.FabricImage.fromURL(String(reader.result));
+          image.set({ uid: imageId, assetPendingId: imageId });
+          pendingFilesRef.current.set(imageId, file);
+          const maxWidth = canvas.getWidth() * 0.7;
+          if ((image.width ?? 0) > maxWidth) image.scaleToWidth(maxWidth);
+          canvas.add(image);
+          canvas.centerObject(image);
+          constrainObject(canvas, image);
+          canvas.setActiveObject(image);
+          canvas.requestRenderAll();
+          refreshLayers();
+          syncSelection();
+        } catch (error) {
+          setToast(error instanceof Error ? error.message : "Could not place that image.");
+        }
       };
+      reader.onerror = () => setToast("Could not read the selected image.");
       reader.readAsDataURL(file);
       event.target.value = "";
     },
@@ -311,6 +673,8 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
       left: (obj.left ?? 0) + 24,
       top: (obj.top ?? 0) + 24,
       uid: uid(),
+      assetUploadId: obj.assetUploadId,
+      assetPendingId: obj.assetPendingId,
     });
     canvas.add(clone);
     canvas.setActiveObject(clone);
@@ -344,6 +708,9 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     const snapshot = historyRef.current[historyIndexRef.current];
     restoringRef.current = true;
     await canvas.loadFromJSON(snapshot);
+    if (fabricModuleRef.current) {
+      configureArtboard(canvas, metricsRef.current, fabricModuleRef.current);
+    }
     canvas.requestRenderAll();
     refreshLayers();
     setSelected(null);
@@ -361,6 +728,9 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     const snapshot = historyRef.current[historyIndexRef.current];
     restoringRef.current = true;
     await canvas.loadFromJSON(snapshot);
+    if (fabricModuleRef.current) {
+      configureArtboard(canvas, metricsRef.current, fabricModuleRef.current);
+    }
     canvas.requestRenderAll();
     refreshLayers();
     setSelected(null);
@@ -375,6 +745,12 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     const onKey = (event: KeyboardEvent) => {
       const tag = (event.target as HTMLElement | null)?.tagName ?? "";
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+      if (event.code === "Space") {
+        event.preventDefault();
+        spacePressedRef.current = true;
+        if (fabricRef.current) fabricRef.current.setCursor("grab");
+        return;
+      }
       if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
         deleteSelected();
@@ -392,8 +768,21 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
         void redo();
       }
     };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code !== "Space") return;
+      spacePressedRef.current = false;
+      panPositionRef.current = null;
+      if (fabricRef.current) {
+        fabricRef.current.selection = true;
+        fabricRef.current.setCursor("default");
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, [deleteSelected, undo, redo]);
 
   const updateSelected = (props: Record<string, unknown>) => {
@@ -416,39 +805,163 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
     syncSelection();
   };
 
-  const save = () => {
+  const serializeCanvas = (canvas: any) => {
+    const json = canvas.toJSON(["uid", "assetUploadId", "assetPendingId"]);
+    for (const object of json.objects ?? []) {
+      if (object.type !== "image") continue;
+      if (object.assetUploadId) {
+        object.src = `dh-upload:${object.assetUploadId}`;
+      } else if (object.assetPendingId) {
+        object.src = `dh-pending:${object.assetPendingId}`;
+      } else {
+        throw new Error("An image is missing its secure upload reference.");
+      }
+      delete object.crossOrigin;
+    }
+    return json;
+  };
+
+  const saveDesign = async (): Promise<DesignRecord | null> => {
     const canvas = fabricRef.current;
-    if (!canvas) return;
-    const thumbnail = canvas.toDataURL({ format: "png", multiplier: 0.5 });
-    saveDesign({
-      name: designName.trim() || "Untitled design",
-      product: product.name,
-      from: product.from,
-      to: product.to,
-      thumbnail,
-    });
-    setToast("Design saved to your dashboard");
+    if (!canvas) return null;
+    if (!user) {
+      setToast("Sign in or create an account to save designs to your library.");
+      return null;
+    }
+
+    setSaving(true);
+    try {
+      const backendProduct = await apiRequest<ProductRecord>(
+        `/products/slug/${encodeURIComponent(product.slug)}`,
+        { authenticated: false }
+      );
+      const canvasJson = serializeCanvas(canvas);
+      const payload = {
+        name: designName.trim() || "Untitled design",
+        productId: backendProduct.id,
+        canvasJson,
+        canvasWidth: metrics.widthMm,
+        canvasHeight: metrics.heightMm,
+        printableArea: {
+          widthMm: metrics.widthMm,
+          heightMm: metrics.heightMm,
+          bleedMm: metrics.bleedMm,
+          safeMarginMm: metrics.safeMarginMm,
+          sizeLabel,
+          trimShape: metrics.trimShape,
+          pixelsPerMm: metrics.pixelsPerMm,
+          dpi: 300,
+          unit: "mm",
+          approximate: metrics.approximate,
+        },
+        assets: [],
+        thumbnailUrl: null,
+      };
+
+      let savedDesignId = designId;
+      if (!savedDesignId) {
+        const initialCanvasJson = {
+          ...canvasJson,
+          objects: (canvasJson.objects ?? []).filter((object: any) => object.type !== "image"),
+        };
+        const created = await apiRequest<DesignRecord>("/designs", {
+          method: "POST",
+          body: { ...payload, canvasJson: initialCanvasJson },
+        });
+        savedDesignId = created.id;
+        setDesignId(created.id);
+      }
+
+      const imageObjects = canvas.getObjects().filter((object: any) => object.assetPendingId);
+      const assetIds = new Set<string>();
+      for (const object of canvas.getObjects()) {
+        if (object.assetUploadId) assetIds.add(String(object.assetUploadId));
+      }
+
+      const uploadedPending = new Map<string, string>();
+      for (const object of imageObjects) {
+        const pendingId = String(object.assetPendingId);
+        const existingUploadId = uploadedPending.get(pendingId);
+        if (existingUploadId) {
+          object.set({ assetUploadId: existingUploadId, assetPendingId: undefined });
+          assetIds.add(existingUploadId);
+          continue;
+        }
+        const file = pendingFilesRef.current.get(pendingId);
+        if (!file) throw new Error("An image needs to be selected again before saving.");
+        const uploaded = await uploadFile<UploadedAsset[]>(
+          "/uploads/images",
+          file,
+          undefined,
+          { designId: savedDesignId }
+        );
+        const asset = uploaded[0];
+        if (!asset?.id) throw new Error("The image upload did not return an asset ID.");
+        object.set({ assetUploadId: asset.id, assetPendingId: undefined });
+        pendingFilesRef.current.delete(pendingId);
+        uploadedPending.set(pendingId, asset.id);
+        assetIds.add(asset.id);
+      }
+
+      const previewBlob = await fetch(
+        canvas.toDataURL({ format: "png", multiplier: 0.5 })
+      ).then((response) => response.blob());
+      const previewFile = new File([previewBlob], "design-preview.png", { type: "image/png" });
+      const previewUploads = await uploadFile<UploadedAsset[]>(
+        "/uploads/images",
+        previewFile,
+        undefined,
+        { designId: savedDesignId }
+      );
+      const preview = previewUploads[0];
+      if (!preview?.id || !preview.downloadUrl) {
+        throw new Error("The design preview could not be saved.");
+      }
+      assetIds.add(preview.id);
+
+      const updated = await apiRequest<DesignRecord>(`/designs/${savedDesignId}`, {
+        method: "PATCH",
+        body: {
+          ...payload,
+          canvasJson: serializeCanvas(canvas),
+          assets: [...assetIds],
+          thumbnailUrl: preview.downloadUrl,
+        },
+      });
+      setToast("Design saved to your account.");
+      return updated;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not save this design.");
+      return null;
+    } finally {
+      setSaving(false);
+    }
   };
 
   const exportPng = () => {
     const canvas = fabricRef.current;
     if (!canvas) return;
-    const dataUrl = canvas.toDataURL({ format: "png", multiplier: 2 });
+    const dataUrl = canvas.toDataURL({
+      format: "png",
+      multiplier: (300 / 25.4) / metrics.pixelsPerMm,
+    });
     const link = document.createElement("a");
     link.href = dataUrl;
-    link.download = `${(designName.trim() || "design").replace(/\s+/g, "-").toLowerCase()}-print.png`;
+    link.download = `${(designName.trim() || "design").replace(/\s+/g, "-").toLowerCase()}-preview.png`;
     link.click();
-    setToast("Print-ready PNG exported");
+    setToast("PNG preview exported. Production files still require server-side preflight.");
   };
 
-  const addToCart = () => {
+  const addToCart = async () => {
+    const saved = await saveDesign();
+    if (!saved) return;
     addItem({
       productSlug: product.slug,
       productName: product.name,
       from: product.from,
       to: product.to,
       icon: product.icon,
-      size: product.sizes[0].label,
+      size: sizeLabel,
       stock: product.stocks[0].label,
       finish: product.finishes[0].label,
       turnaround: product.turnaround[0].label,
@@ -456,15 +969,15 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
       unitPrice: defaultPrice.unitPrice,
       total: defaultPrice.total,
       artwork: `${(designName.trim() || "design").replace(/\s+/g, "-").toLowerCase()}.png`,
-      designId: null,
+      designId: saved.id,
     });
     setToast(`${product.name} added to cart`);
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:flex-row lg:items-center">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:flex-row lg:flex-wrap lg:items-center">
+        <div className="flex shrink-0 items-center gap-2">
           <span className="grid h-9 w-9 place-items-center rounded-lg bg-gradient-to-br from-brand-600 to-accent-500 text-white">
             <Sparkles className="h-4 w-4" />
           </span>
@@ -476,15 +989,20 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <label className="text-xs font-medium text-slate-500" htmlFor="studio-product">
             Product
           </label>
           <select
             id="studio-product"
             value={slug}
-            onChange={(event) => setSlug(event.target.value)}
-            className="h-9 rounded-lg border-0 bg-slate-50 px-3 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
+            onChange={(event) => {
+              const nextProduct = products.find((item) => item.slug === event.target.value);
+              if (!nextProduct) return;
+              setSlug(nextProduct.slug);
+              setSizeLabel(nextProduct.sizes[0].label);
+            }}
+            className="h-9 max-w-[220px] rounded-lg border-0 bg-slate-50 px-3 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
           >
             {products.map((item) => (
               <option key={item.slug} value={item.slug}>
@@ -494,7 +1012,38 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
           </select>
         </div>
 
-        <div className="flex items-center gap-1.5 lg:ml-auto">
+        <div className="flex shrink-0 items-center gap-2">
+          <label className="text-xs font-medium text-slate-500" htmlFor="studio-size">
+            Size
+          </label>
+          <select
+            id="studio-size"
+            value={sizeLabel}
+            onChange={(event) => setSizeLabel(event.target.value)}
+            className="h-9 max-w-48 rounded-lg border-0 bg-slate-50 px-3 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
+          >
+            {product.sizes.map((option) => (
+              <option key={option.label} value={option.label}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {!user && authReady ? (
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs">
+            <Link href="/login?next=%2Fdesign-studio" className="font-semibold text-brand-700 hover:underline">
+              Sign in
+            </Link>
+            <span className="text-slate-400">or</span>
+            <Link href="/register?next=%2Fdesign-studio" className="font-semibold text-brand-700 hover:underline">
+              Create account
+            </Link>
+            <span className="text-slate-400">to save</span>
+          </div>
+        ) : null}
+
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5 lg:ml-auto">
           <button
             type="button"
             onClick={undo}
@@ -513,13 +1062,13 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
           >
             <Redo2 className="h-4 w-4" />
           </button>
-          <Button variant="outline" size="sm" onClick={save}>
-            <Save className="h-4 w-4" /> Save
+          <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={() => void saveDesign()} disabled={saving || loadingDesign}>
+            <Save className="h-4 w-4" /> {saving ? "Saving…" : "Save"}
           </Button>
-          <Button variant="outline" size="sm" onClick={exportPng}>
-            <Download className="h-4 w-4" /> Export
+          <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={exportPng} disabled={!ready}>
+            <Download className="h-4 w-4" /> Export preview
           </Button>
-          <Button size="sm" onClick={addToCart}>
+          <Button size="sm" className="whitespace-nowrap" onClick={() => void addToCart()} disabled={saving || loadingDesign}>
             <ShoppingBag className="h-4 w-4" /> Add to cart
           </Button>
         </div>
@@ -531,6 +1080,7 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
           <ToolButton label="Text" icon={Type} onClick={addText} />
           <ToolButton label="Rectangle" icon={Square} onClick={() => addShape("rect")} />
           <ToolButton label="Circle" icon={Circle} onClick={() => addShape("circle")} />
+          <ToolButton label="Line" icon={Minus} onClick={() => addShape("line")} />
           <ToolButton label="Image" icon={ImagePlus} onClick={() => fileInput.current?.click()} />
           <div className="mx-1 hidden h-px bg-slate-200 xl:my-1 xl:block" />
           <ToolButton
@@ -549,7 +1099,7 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
           <input
             ref={fileInput}
             type="file"
-            accept="image/*"
+            accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml"
             className="hidden"
             onChange={handleImage}
           />
@@ -558,13 +1108,29 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
         <div className="min-w-0 rounded-2xl border border-slate-200 bg-slate-100 p-3 shadow-inner">
           <div className="mb-2 flex items-center justify-between px-1">
             <span className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-              <Layers className="h-3.5 w-3.5" /> Printable area · {CANVAS_WIDTH} × {CANVAS_HEIGHT}px
+              <Layers className="h-3.5 w-3.5" /> {metrics.widthMm} × {metrics.heightMm} mm ·{" "}
+              {metrics.canvasWidth} × {metrics.canvasHeight} px
             </span>
-            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200">
-              {product.name}
-            </span>
+            <div className="flex items-center gap-1">
+              <button type="button" className={buttonClasses({ variant: "ghost", size: "icon" })} onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.1) * 10) / 10))} aria-label="Zoom out">
+                −
+              </button>
+              <span className="min-w-12 text-center text-xs text-slate-500">
+                {Math.round(fitScale * zoom * 100)}%
+              </span>
+              <button type="button" className={buttonClasses({ variant: "ghost", size: "icon" })} onClick={() => setZoom((value) => Math.min(2, Math.round((value + 0.1) * 10) / 10))} aria-label="Zoom in">
+                +
+              </button>
+              <button type="button" className={buttonClasses({ variant: "ghost", size: "sm" })} onClick={() => setZoom(1)}>
+                Fit
+              </button>
+            </div>
           </div>
-          <div className="relative flex justify-center overflow-auto rounded-xl bg-white p-2">
+          <div
+            ref={canvasStageRef}
+            style={{ height: `${metrics.canvasHeight * fitScale * zoom + 16}px` }}
+            className="relative flex min-h-[360px] justify-center overflow-auto rounded-xl bg-white p-2 max-lg:min-h-[280px]"
+          >
             <div className="relative shadow-sm">
               <canvas ref={canvasEl} className="max-w-full" />
               {ready && objectCount === 0 ? (
@@ -583,8 +1149,13 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
             </div>
           </div>
           <p className="mt-2 px-1 text-center text-[11px] text-slate-400">
-            Dashed line = safe area · drag to move · drag handles to resize &amp; rotate
+            Orange = trim · purple = safe margin · bleed surrounds trim. Hold Space and drag to pan.
           </p>
+          {metrics.approximate ? (
+            <p className="mt-1 px-1 text-center text-[11px] font-medium text-amber-700">
+              Estimated artboard dimensions; confirm the exact printable size before production.
+            </p>
+          ) : null}
         </div>
 
         <div className="space-y-4">
@@ -616,7 +1187,13 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
                     <input
                       type="color"
                       value={/^#[0-9a-fA-F]{6}$/.test(selected.fill) ? selected.fill : "#4f46e5"}
-                      onChange={(event) => updateSelected({ fill: event.target.value })}
+                      onChange={(event) =>
+                        updateSelected(
+                          selected.type === "line"
+                            ? { stroke: event.target.value }
+                            : { fill: event.target.value }
+                        )
+                      }
                       className="h-9 w-12 cursor-pointer rounded-lg border border-slate-200 bg-white"
                     />
                     <span className="text-xs font-mono text-slate-500">{selected.fill}</span>
@@ -638,6 +1215,34 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
                       }
                       className="w-full accent-brand-600"
                     />
+                  </div>
+                ) : null}
+                {selected.type === "textbox" ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs font-medium text-slate-500">
+                      Font
+                      <select
+                        value={selected.fontFamily}
+                        onChange={(event) => updateSelected({ fontFamily: event.target.value })}
+                        className="mt-1 h-9 w-full rounded-lg border-0 bg-slate-50 px-2 text-xs text-slate-700 ring-1 ring-inset ring-slate-200"
+                      >
+                        {["Arial", "Inter", "Georgia", "Verdana", "Courier New"].map((font) => (
+                          <option key={font} value={font}>{font}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium text-slate-500">
+                      Align
+                      <select
+                        value={selected.textAlign}
+                        onChange={(event) => updateSelected({ textAlign: event.target.value })}
+                        className="mt-1 h-9 w-full rounded-lg border-0 bg-slate-50 px-2 text-xs text-slate-700 ring-1 ring-inset ring-slate-200"
+                      >
+                        {["left", "center", "right", "justify"].map((alignment) => (
+                          <option key={alignment} value={alignment}>{alignment}</option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
                 ) : null}
 
@@ -720,7 +1325,7 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
                     onClick={() => selectLayer(layer.uid)}
                     className={cn(
                       "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition",
-                      selected && layer.label === selected.text
+                      selected?.uid === layer.uid
                         ? "bg-brand-50 text-brand-700"
                         : "hover:bg-slate-50"
                     )}
@@ -731,6 +1336,8 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
                       <ImagePlus className="h-3.5 w-3.5 text-slate-400" />
                     ) : layer.type === "circle" ? (
                       <Circle className="h-3.5 w-3.5 text-slate-400" />
+                    ) : layer.type === "line" ? (
+                      <Minus className="h-3.5 w-3.5 text-slate-400" />
                     ) : (
                       <Square className="h-3.5 w-3.5 text-slate-400" />
                     )}
@@ -746,7 +1353,7 @@ export function DesignStudio({ initialSlug }: { initialSlug?: string }) {
               <Palette className="h-3.5 w-3.5" /> Print summary
             </p>
             <p className="mt-1 text-xs text-slate-600">
-              {product.minQty} {product.unit}s · {product.sizes[0].label}
+              {product.minQty} {product.unit}s · {sizeLabel}
             </p>
             <p className="mt-1 text-lg font-black text-slate-900">
               {formatCurrency(defaultPrice.total)}

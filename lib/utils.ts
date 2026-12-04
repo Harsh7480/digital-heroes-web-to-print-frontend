@@ -2,13 +2,28 @@ export function cn(...classes: Array<string | false | null | undefined>): string
   return classes.filter(Boolean).join(" ");
 }
 
-const currency = new Intl.NumberFormat("en-US", {
+const currency = new Intl.NumberFormat("en-IN", {
   style: "currency",
-  currency: "USD",
+  currency: process.env.NEXT_PUBLIC_CURRENCY || "INR",
 });
 
 export function formatCurrency(value: number): string {
   return currency.format(value);
+}
+
+export function getSafeRedirectPath(fallback: string): string {
+  const next = new URLSearchParams(window.location.search).get("next");
+  if (!next?.startsWith("/")) return fallback;
+
+  try {
+    const target = new URL(next, window.location.origin);
+    if (target.origin === window.location.origin) {
+      return `${target.pathname}${target.search}${target.hash}`;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }
 
 export function formatNumber(value: number): string {

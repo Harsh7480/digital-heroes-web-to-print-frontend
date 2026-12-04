@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -21,18 +22,47 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { buttonClasses } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { ProductIcon } from "@/components/ui/product-icon";
+import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/store/auth-context";
-import { useDesigns } from "@/lib/store/designs-context";
 import { orders, proofs } from "@/lib/data";
 import { formatCurrency, formatDate } from "@/lib/utils";
+
+interface DashboardDesign {
+  id: string;
+  name: string;
+  productName: string | null;
+  updatedAt: string;
+}
 
 export default function CustomerOverviewPage() {
   const { user } = useAuth();
   const name = user?.name ?? "Amara Okafor";
   const myOrders = orders.filter((order) => order.customer === name);
   const myProofs = proofs.filter((proof) => proof.customer === name);
-  const { designs } = useDesigns();
-  const myDesigns = designs.filter((design) => design.customer === name);
+  const [myDesigns, setMyDesigns] = useState<DashboardDesign[]>([]);
+  const [designError, setDesignError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setMyDesigns([]);
+      return;
+    }
+    let active = true;
+    setDesignError(null);
+    void apiRequest<DashboardDesign[]>("/designs?limit=3")
+      .then((result) => {
+        if (active) setMyDesigns(result);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setDesignError(
+          error instanceof Error ? error.message : "Could not load saved designs."
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const spend = myOrders
     .filter((order) => order.status !== "Cancelled")
@@ -129,7 +159,11 @@ export default function CustomerOverviewPage() {
                 Manage <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
-            {myDesigns.length === 0 ? (
+            {designError ? (
+              <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-xs text-rose-700">
+                {designError}
+              </p>
+            ) : myDesigns.length === 0 ? (
               <div className="mt-4">
                 <EmptyState
                   icon={Palette}
@@ -147,23 +181,15 @@ export default function CustomerOverviewPage() {
                 {myDesigns.slice(0, 3).map((design) => (
                   <Link
                     key={design.id}
-                    href="/dashboard/designs"
+                    href={`/design-studio?designId=${encodeURIComponent(design.id)}`}
                     className="group overflow-hidden rounded-xl border border-slate-200"
                   >
-                    {design.thumbnail ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={design.thumbnail} alt={design.name} className="aspect-[4/3] w-full object-cover" />
-                    ) : (
-                      <div
-                        className="relative grid aspect-[4/3] place-items-center"
-                        style={{ backgroundImage: `linear-gradient(135deg, ${design.from}, ${design.to})` }}
-                      >
-                        <Sparkles className="h-6 w-6 text-white/70" />
-                      </div>
-                    )}
+                    <div className="relative grid aspect-[4/3] place-items-center bg-gradient-to-br from-brand-600 to-accent-500">
+                      <Sparkles className="h-6 w-6 text-white/70" />
+                    </div>
                     <div className="p-2.5">
                       <p className="truncate text-xs font-semibold text-slate-900">{design.name}</p>
-                      <p className="truncate text-[10px] text-slate-500">{design.product}</p>
+                      <p className="truncate text-[10px] text-slate-500">{design.productName || "No product selected"}</p>
                     </div>
                   </Link>
                 ))}

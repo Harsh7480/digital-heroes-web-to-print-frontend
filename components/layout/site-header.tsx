@@ -161,8 +161,7 @@ export function SiteHeader() {
                           type="button"
                           onClick={() => {
                             setAccountOpen(false);
-                            logout();
-                            router.push("/");
+                            void logout().then(() => router.push("/"));
                           }}
                           className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-rose-600 hover:bg-rose-50"
                         >
