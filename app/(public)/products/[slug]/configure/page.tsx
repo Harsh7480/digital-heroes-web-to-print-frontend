@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronRight, ShieldCheck } from "lucide-react";
 import { Configurator } from "@/components/public/configurator";
-import { getProduct } from "@/lib/data";
+import { findPublicProduct } from "@/lib/product-catalogue";
 import { Eyebrow } from "@/components/ui/section";
 
 export async function generateMetadata({
@@ -12,7 +12,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const product = getProduct(slug);
+  const product = await findPublicProduct(slug);
   return {
     title: product ? `Configure ${product.name}` : "Configure product",
   };
@@ -24,7 +24,7 @@ export default async function ConfigurePage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const product = getProduct(slug);
+  const product = await findPublicProduct(slug);
   if (!product) notFound();
 
   return (

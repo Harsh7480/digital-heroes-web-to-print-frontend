@@ -26,13 +26,23 @@ export function ProductThumb({
     >
       {image ? (
         <>
-          <Image
-            src={image}
-            alt={label ? `${label} preview` : "Product preview"}
-            fill
-            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-            className="object-cover transition-transform duration-500 group-hover:scale-105"
-          />
+          {/^https?:\/\//i.test(image) ? (
+            <img
+              src={image}
+              alt={label ? `${label} preview` : "Product preview"}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          ) : (
+            <Image
+              src={image}
+              alt={label ? `${label} preview` : "Product preview"}
+              fill
+              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+              className="object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-black/5 to-transparent" />
         </>
       ) : (

@@ -1,70 +1,59 @@
-import type { Product } from "./types";
+import { apiRequest } from "@/lib/api";
+import type { CartItem, Product } from "@/lib/types";
 
-export interface PriceBreakdown {
+export interface PriceQuote {
+  productId: string;
+  quantity: number;
+  currency: string;
   unitPrice: number;
   subtotal: number;
   discountRate: number;
   discount: number;
+  taxType: string;
+  gstRate: number;
+  gst: number;
   total: number;
   tierLabel: string;
 }
 
-export interface PriceInput {
-  size: string;
-  stock: string;
-  finish: string;
-  turnaround: string;
-  quantity: number;
+export async function requestPriceQuote(
+  productId: string,
+  quantity: number,
+  configuration: Record<string, string>
+): Promise<PriceQuote> {
+  const quote = await apiRequest<PriceQuote>("/pricing/calculate", {
+    method: "POST",
+    authenticated: false,
+    body: { productId, quantity, configuration },
+  });
+  const amounts = [
+    quote.unitPrice,
+    quote.subtotal,
+    quote.discount,
+    quote.gst,
+    quote.total,
+  ];
+  if (amounts.some((amount) => !Number.isFinite(Number(amount)))) {
+    throw new Error("The backend returned an invalid price quote.");
+  }
+  return quote;
 }
 
-interface BulkTier {
-  min: number;
-  rate: number;
-  label: string;
-}
+export async function requestCartItemQuote(item: CartItem): Promise<PriceQuote> {
+  let productId = item.productId;
+  if (!productId) {
+    const product = await apiRequest<Product>(
+      `/products/slug/${encodeURIComponent(item.productSlug)}`,
+      { authenticated: false }
+    );
+    productId = product.id;
+  }
 
-const tiers: BulkTier[] = [
-  { min: 500, rate: 0.2, label: "500+ quantity discount" },
-  { min: 250, rate: 0.15, label: "250-499 quantity discount" },
-  { min: 100, rate: 0.1, label: "100-249 quantity discount" },
-  { min: 50, rate: 0.05, label: "50-99 quantity discount" },
-];
-
-export function getTier(quantity: number): BulkTier | null {
-  return tiers.find((tier) => quantity >= tier.min) ?? null;
-}
-
-function findMultiplier(
-  options: Product["sizes"],
-  label: string
-): number {
-  return options.find((option) => option.label === label)?.multiplier ?? 1;
-}
-
-function findAdd(options: Product["stocks"], label: string): number {
-  return options.find((option) => option.label === label)?.priceAdd ?? 0;
-}
-
-export function computePrice(product: Product, input: PriceInput): PriceBreakdown {
-  const sizeMultiplier = findMultiplier(product.sizes, input.size);
-  const stockAdd = findAdd(product.stocks, input.stock);
-  const finishAdd = findAdd(product.finishes, input.finish);
-  const turnaroundMultiplier = findMultiplier(product.turnaround, input.turnaround);
-
-  const quantity = Math.max(input.quantity, 1);
-  const rawUnit = (product.basePrice * sizeMultiplier + stockAdd + finishAdd) * turnaroundMultiplier;
-  const unitPrice = Math.round(rawUnit * 100) / 100;
-  const subtotal = Math.round(rawUnit * quantity * 100) / 100;
-  const tier = getTier(quantity);
-  const discountRate = tier?.rate ?? 0;
-  const discount = Math.round(subtotal * discountRate * 100) / 100;
-
-  return {
-    unitPrice,
-    subtotal,
-    discountRate,
-    discount,
-    total: Math.round((subtotal - discount) * 100) / 100,
-    tierLabel: tier?.label ?? "Standard rate",
-  };
+  return requestPriceQuote(productId, item.quantity, {
+    ...(item.configuration ?? {}),
+    size: item.size,
+    ...(item.stock ? { material: item.stock, stock: item.stock } : {}),
+    finish: item.finish,
+    turnaround: item.turnaround,
+  });
 }

@@ -924,7 +924,7 @@ export default function ProductionBoardPage() {
         <ProductionDetailDialog
           job={selectedJob}
           busy={busy}
-          canManage={user?.role === "admin"}
+          canManage={user?.role === "admin" || user?.role === "staff"}
           error={error}
           onClose={() => setSelectedJob(null)}
           onStageChange={(stage, note) => updateProduction({ stage, note })}

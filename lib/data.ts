@@ -12,7 +12,6 @@ import type {
   ProductionFile,
   ProductionJob,
   Proof,
-  Template,
   Testimonial,
 } from "./types";
 import { productSeed as catalogueSeed } from "./catalogue-seed";
@@ -227,17 +226,6 @@ export const productionJobs: ProductionJob[] = [
   { id: "JOB-8796", orderId: "DH-10472", product: "Premium Cotton T-Shirts", customer: "Noah Bennett", quantity: 120, stage: "Completed", progress: 100, priority: "Normal", assignee: "Garment", due: "2026-11-20" },
   { id: "JOB-8795", orderId: "DH-10468", product: "Rigid Foamex Signage", customer: "Emma Clarke", quantity: 6, stage: "Order", progress: 8, priority: "Normal", assignee: "Signage", due: "2026-12-06" },
   { id: "JOB-8794", orderId: "DH-10490", product: "Ceramic Photo Mugs", customer: "Oliver Grant", quantity: 36, stage: "Quote", progress: 3, priority: "Low", assignee: "Unassigned", due: "2026-12-08" },
-];
-
-export const templates: Template[] = [
-  { id: "TPL-01", name: "Minimal Monogram Cards", category: "Business Cards", product: "Premium Business Cards", uses: 842, updated: "2026-11-24", from: "#4f46e5", to: "#7c3aed", icon: "credit-card", status: "Live" },
-  { id: "TPL-02", name: "Bold Event Flyer", category: "Flyers", product: "Standard Flyers", uses: 611, updated: "2026-11-20", from: "#0ea5e9", to: "#2563eb", icon: "file-text", status: "Live" },
-  { id: "TPL-03", name: "Botanical Trifold", category: "Brochures", product: "Tri-Fold Brochures", uses: 388, updated: "2026-11-18", from: "#059669", to: "#0d9488", icon: "book-open", status: "Live" },
-  { id: "TPL-04", name: "Neon Gig Poster", category: "Posters", product: "Large Format Posters", uses: 274, updated: "2026-11-12", from: "#e11d48", to: "#7c3aed", icon: "image", status: "Live" },
-  { id: "TPL-05", name: "Retail Promo Banner", category: "Banners", product: "Heavy Duty Vinyl Banners", uses: 196, updated: "2026-11-09", from: "#7c3aed", to: "#4f46e5", icon: "flag", status: "Draft" },
-  { id: "TPL-06", name: "Circle Product Label", category: "Stickers", product: "Custom Die-Cut Stickers", uses: 503, updated: "2026-11-07", from: "#f59e0b", to: "#ea580c", icon: "sticker", status: "Live" },
-  { id: "TPL-07", name: "Team Crest Tee", category: "Apparel", product: "Premium Cotton T-Shirts", uses: 412, updated: "2026-11-02", from: "#0f766e", to: "#0d9488", icon: "shirt", status: "Live" },
-  { id: "TPL-08", name: "Unboxing Insert", category: "Packaging", product: "Branded Mailer Boxes", uses: 168, updated: "2026-10-28", from: "#b45309", to: "#d97706", icon: "package", status: "Draft" },
 ];
 
 export const productOptionGroups: ProductOptionGroup[] = [

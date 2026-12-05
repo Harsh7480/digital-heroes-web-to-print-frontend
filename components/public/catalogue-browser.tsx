@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ArrowDownUp, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowDownUp, LoaderCircle, Search, SlidersHorizontal, X } from "lucide-react";
 import { ProductCard } from "./product-card";
 import { ProductIcon } from "@/components/ui/product-icon";
-import { products } from "@/lib/data";
-import { categoryMeta } from "@/lib/category-meta";
+import { loadPublicProducts } from "@/lib/product-catalogue";
+import type { Product } from "@/lib/types";
 import { cn, formatCurrency } from "@/lib/utils";
 
 const sortOptions = [
@@ -18,17 +18,44 @@ const sortOptions = [
 
 type SortValue = (typeof sortOptions)[number]["value"];
 
-const allCategories = ["All", ...categoryMeta.map((meta) => meta.name)];
-
 export function CatalogueBrowser({ initialCategory }: { initialCategory?: string }) {
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [category, setCategory] = useState(
-    initialCategory && allCategories.includes(initialCategory)
-      ? initialCategory
-      : "All"
+    initialCategory || "All"
   );
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortValue>("featured");
   const [maxPrice, setMaxPrice] = useState(500);
+
+  useEffect(() => {
+    let active = true;
+    async function loadProducts() {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const result = await loadPublicProducts();
+        if (active) setProducts(result);
+      } catch (error: unknown) {
+        if (active) {
+          setProducts([]);
+          setLoadError(error instanceof Error ? error.message : "The product catalogue could not be loaded.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadProducts();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const allCategories = useMemo(
+    () => ["All", ...Array.from(new Set(products.map((product) => product.category))).sort()],
+    [products]
+  );
 
   const results = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -62,7 +89,7 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
         list.sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
     }
     return list;
-  }, [category, query, sort, maxPrice]);
+  }, [category, query, sort, maxPrice, products]);
 
   const hasFilters = category !== "All" || query !== "" || maxPrice < 500;
 
@@ -222,7 +249,15 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
           ) : null}
         </div>
 
-        {results.length === 0 ? (
+        {loading ? (
+          <div className="mt-8 flex items-center justify-center gap-2 rounded-3xl border border-slate-200 bg-white p-12 text-sm text-slate-500">
+            <LoaderCircle className="h-4 w-4 animate-spin" /> Loading products…
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="mt-8 rounded-3xl border border-rose-200 bg-rose-50 p-8 text-center text-sm text-rose-800">
+            {loadError}
+          </div>
+        ) : results.length === 0 ? (
           <div className="mt-8 rounded-3xl border border-dashed border-slate-300 bg-white p-12 text-center">
             <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-slate-100">
               <Search className="h-6 w-6 text-slate-400" />
@@ -252,15 +287,15 @@ export function CatalogueBrowser({ initialCategory }: { initialCategory?: string
         )}
 
         <div className="mt-10 flex flex-wrap items-center justify-center gap-2">
-          {categoryMeta.slice(0, 6).map((meta) => (
+          {allCategories.slice(1, 7).map((name) => (
             <button
-              key={meta.name}
+              key={name}
               type="button"
-              onClick={() => setCategory(meta.name)}
+              onClick={() => setCategory(name)}
               className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
             >
-              <ProductIcon name={meta.icon} className="h-3.5 w-3.5" />
-              {meta.name}
+              <ProductIcon name={products.find((product) => product.category === name)?.icon || "Package"} className="h-3.5 w-3.5" />
+              {name}
             </button>
           ))}
         </div>

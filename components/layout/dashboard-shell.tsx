@@ -85,7 +85,10 @@ const adminGroups: NavGroup[] = [
   },
   {
     title: "Customers",
-    items: [{ href: "/admin/customers", label: "Customers", icon: Users }],
+    items: [
+      { href: "/admin/customers", label: "Customers", icon: Users },
+      { href: "/admin/staff", label: "Staff", icon: Users },
+    ],
   },
   {
     title: "Files & reports",
@@ -96,6 +99,13 @@ const adminGroups: NavGroup[] = [
       { href: "/admin/reports", label: "Reports", icon: BarChart3 },
       { href: "/admin/archive", label: "Archive", icon: Archive },
     ],
+  },
+];
+
+const staffGroups: NavGroup[] = [
+  {
+    title: "Operations",
+    items: [{ href: "/admin/production", label: "Production", icon: Factory }],
   },
 ];
 
@@ -112,19 +122,25 @@ export function DashboardShell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isAdminLogin = variant === "admin" && pathname === "/admin/login";
+  const staffCanOpenProduction =
+    variant === "admin" && user?.role === "staff" && pathname === "/admin/production";
   const hasAccess =
-    variant === "admin" ? user?.role === "admin" : user?.role === "customer";
+    variant === "admin"
+      ? user?.role === "admin" || staffCanOpenProduction
+      : user?.role === "customer";
 
   useEffect(() => {
     if (!ready || isAdminLogin) return;
     if (!user) {
       router.replace(variant === "admin" ? "/admin/login" : "/login");
-    } else if (variant === "admin" && user.role !== "admin") {
+    } else if (variant === "admin" && user.role === "staff" && pathname !== "/admin/production") {
+      router.replace("/admin/production");
+    } else if (variant === "admin" && user.role !== "admin" && user.role !== "staff") {
       router.replace(user.role === "customer" ? "/dashboard" : "/");
     } else if (variant === "customer" && user.role !== "customer") {
       router.replace(user.role === "admin" ? "/admin" : "/");
     }
-  }, [ready, isAdminLogin, user, variant, router]);
+  }, [ready, isAdminLogin, user, variant, pathname, router]);
 
   if (isAdminLogin) return <>{children}</>;
   if (!ready || !hasAccess || !user) {
@@ -135,7 +151,12 @@ export function DashboardShell({
     );
   }
 
-  const groups = variant === "admin" ? adminGroups : customerGroups;
+  const groups =
+    variant === "admin"
+      ? user?.role === "staff"
+        ? staffGroups
+        : adminGroups
+      : customerGroups;
   const base = variant === "admin" ? "/admin" : "/dashboard";
   const displayUser = user;
 
@@ -268,7 +289,11 @@ export function DashboardShell({
 
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                {variant === "admin" ? "Admin" : "Customer"} dashboard
+                {user.role === "staff"
+                  ? "Operations dashboard"
+                  : variant === "admin"
+                    ? "Admin dashboard"
+                    : "Customer dashboard"}
               </p>
               <p className="truncate text-sm font-bold text-slate-900">
                 {match?.label ?? "Overview"}
@@ -279,27 +304,37 @@ export function DashboardShell({
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
-                placeholder={variant === "admin" ? "Search orders, customers…" : "Search your orders…"}
+                placeholder={
+                  user.role === "staff"
+                    ? "Search production jobs…"
+                    : variant === "admin"
+                      ? "Search orders, customers…"
+                      : "Search your orders…"
+                }
                 className="h-9 w-64 rounded-xl border-0 bg-slate-100 pl-9 pr-3 text-sm ring-1 ring-inset ring-transparent placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-brand-500"
               />
             </div>
 
-            <Link
-              href={variant === "admin" ? "/admin/proofs" : "/dashboard/proofs"}
-              className="relative grid h-9 w-9 place-items-center rounded-xl text-slate-500 hover:bg-slate-100"
-              aria-label="Notifications"
-            >
-              <Bell className="h-[18px] w-[18px]" />
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
-            </Link>
+            {user.role !== "staff" ? (
+              <Link
+                href={variant === "admin" ? "/admin/proofs" : "/dashboard/proofs"}
+                className="relative grid h-9 w-9 place-items-center rounded-xl text-slate-500 hover:bg-slate-100"
+                aria-label="Notifications"
+              >
+                <Bell className="h-[18px] w-[18px]" />
+                <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
+              </Link>
+            ) : null}
 
-            <Link
-              href={variant === "admin" ? "/admin/products" : "/products"}
-              className="hidden items-center gap-1.5 rounded-xl bg-brand-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-700 sm:flex"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {variant === "admin" ? "New product" : "New order"}
-            </Link>
+            {user.role !== "staff" ? (
+              <Link
+                href={variant === "admin" ? "/admin/products" : "/products"}
+                className="hidden items-center gap-1.5 rounded-xl bg-brand-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-700 sm:flex"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {variant === "admin" ? "New product" : "New order"}
+              </Link>
+            ) : null}
 
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-2 py-1">
               <Avatar name={displayUser.name} color={displayUser.avatarColor} size="sm" />

@@ -102,9 +102,17 @@ function getProductSize(
 }
 
 export function getDesignMetrics(product: Product, sizeLabel: string): DesignMetrics {
-  const dimensions = getProductSize(product, sizeLabel);
-  const bleedMm = 3;
-  const safeMarginMm = 4;
+  const specification = product.printSpecifications?.[sizeLabel.trim().toLowerCase()];
+  const dimensions = specification
+    ? {
+        widthMm: specification.widthMm,
+        heightMm: specification.heightMm,
+        trimShape: specification.trimShape,
+        approximate: false,
+      }
+    : getProductSize(product, sizeLabel);
+  const bleedMm = specification?.bleedMm ?? 3;
+  const safeMarginMm = specification?.safeMarginMm ?? 4;
   const pixelsPerMm = Math.min(
     24,
     960 / (dimensions.widthMm + bleedMm * 2),
@@ -118,5 +126,39 @@ export function getDesignMetrics(product: Product, sizeLabel: string): DesignMet
     pixelsPerMm,
     canvasWidth: Math.round((dimensions.widthMm + bleedMm * 2) * pixelsPerMm),
     canvasHeight: Math.round((dimensions.heightMm + bleedMm * 2) * pixelsPerMm),
+  };
+}
+
+export function getPersistedDesignMetrics(
+  printableArea: Record<string, unknown>
+): DesignMetrics | null {
+  const widthMm = Number(printableArea.widthMm);
+  const heightMm = Number(printableArea.heightMm);
+  if (!Number.isFinite(widthMm) || widthMm <= 0 || !Number.isFinite(heightMm) || heightMm <= 0) {
+    return null;
+  }
+
+  const bleedValue = Number(printableArea.bleedMm);
+  const safeMarginValue = Number(printableArea.safeMarginMm);
+  const pixelsPerMmValue = Number(printableArea.pixelsPerMm);
+  const bleedMm = Number.isFinite(bleedValue) && bleedValue >= 0 ? bleedValue : 3;
+  const safeMarginMm =
+    Number.isFinite(safeMarginValue) && safeMarginValue >= 0 ? safeMarginValue : 4;
+  const pixelsPerMm =
+    Number.isFinite(pixelsPerMmValue) && pixelsPerMmValue > 0
+      ? pixelsPerMmValue
+      : Math.min(24, 960 / (widthMm + bleedMm * 2), 720 / (heightMm + bleedMm * 2));
+  const trimShape = printableArea.trimShape === "circle" ? "circle" : "rectangle";
+
+  return {
+    widthMm,
+    heightMm,
+    bleedMm,
+    safeMarginMm,
+    pixelsPerMm,
+    trimShape,
+    approximate: printableArea.approximate === true,
+    canvasWidth: Math.round((widthMm + bleedMm * 2) * pixelsPerMm),
+    canvasHeight: Math.round((heightMm + bleedMm * 2) * pixelsPerMm),
   };
 }

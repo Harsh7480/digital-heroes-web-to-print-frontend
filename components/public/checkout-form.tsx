@@ -20,6 +20,8 @@ import { ProductIcon } from "@/components/ui/product-icon";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/store/auth-context";
 import { useCart } from "@/lib/store/cart-context";
+import { useCartPricing } from "@/lib/store/use-cart-pricing";
+import type { PriceQuote } from "@/lib/pricing";
 
 const schema = z.object({
   fullName: z.string().min(2, "Please enter your full name"),
@@ -58,6 +60,7 @@ function formatOrderCurrency(amount: number, currency: string): string {
 
 export function CheckoutForm() {
   const { items, clear } = useCart();
+  const { quotes, errors: pricingErrors, complete: pricesReady } = useCartPricing(items);
   const { user, ready } = useAuth();
   const [placed, setPlaced] = useState<{
     orderNumber: string;
@@ -70,6 +73,18 @@ export function CheckoutForm() {
     currency: string;
   } | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const quoteValues = items.reduce<PriceQuote[]>((result, item) => {
+    const quote = quotes[item.id];
+    if (quote) result.push(quote);
+    return result;
+  }, []);
+  const subtotal = quoteValues.reduce((sum, quote) => sum + quote.subtotal, 0);
+  const discount = quoteValues.reduce((sum, quote) => sum + quote.discount, 0);
+  const gst = quoteValues.reduce((sum, quote) => sum + quote.gst, 0);
+  const total = quoteValues.reduce((sum, quote) => sum + quote.total, 0);
+  const pricingError = Object.values(pricingErrors)[0];
+  const taxType = quoteValues[0]?.taxType ?? "GST";
+  const gstRate = quoteValues[0]?.gstRate ?? 0;
 
   const {
     register,
@@ -346,22 +361,50 @@ export function CheckoutForm() {
                     Quantity: {item.quantity}
                   </p>
                 </div>
+                <p className="shrink-0 text-sm font-semibold text-slate-800">
+                  {quotes[item.id]
+                    ? formatOrderCurrency(quotes[item.id].total, quotes[item.id].currency)
+                    : pricingError
+                      ? "Unavailable"
+                      : "Calculating…"}
+                </p>
               </div>
             ))}
           </div>
 
-          <div className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
-            The backend calculates product pricing and the amount due when you place
-            the order.
+          <div className="mt-4 space-y-2 rounded-xl bg-slate-50 px-4 py-3 text-sm">
+            <div className="flex justify-between text-slate-600">
+              <span>Subtotal</span>
+              <span>{pricesReady ? formatOrderCurrency(subtotal, quoteValues[0]?.currency ?? "INR") : "Calculating…"}</span>
+            </div>
+            {discount > 0 ? (
+              <div className="flex justify-between text-emerald-700">
+                <span>Quantity discount</span>
+                <span>−{formatOrderCurrency(discount, quoteValues[0]?.currency ?? "INR")}</span>
+              </div>
+            ) : null}
+            <div className="flex justify-between text-slate-600">
+              <span>{taxType} ({(gstRate * 100).toFixed(0)}%)</span>
+              <span>{pricesReady ? formatOrderCurrency(gst, quoteValues[0]?.currency ?? "INR") : "Calculating…"}</span>
+            </div>
+            <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-slate-900">
+              <span>Total due</span>
+              <span>{pricesReady ? formatOrderCurrency(total, quoteValues[0]?.currency ?? "INR") : "—"}</span>
+            </div>
           </div>
 
+          {pricingError ? (
+            <p role="alert" className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700 ring-1 ring-inset ring-rose-200">
+              {pricingError}
+            </p>
+          ) : null}
           {serverError ? (
             <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700 ring-1 ring-inset ring-rose-200">
               {serverError}
             </p>
           ) : null}
 
-          <Button type="submit" size="lg" className="mt-4 w-full" disabled={isSubmitting}>
+          <Button type="submit" size="lg" className="mt-4 w-full" disabled={isSubmitting || !pricesReady}>
             {isSubmitting ? (
               "Placing order…"
             ) : (

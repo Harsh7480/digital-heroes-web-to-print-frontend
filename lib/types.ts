@@ -23,11 +23,24 @@ export interface ProductOption {
   priceAdd?: number;
 }
 
+export interface ProductPrintSpecification {
+  sizeLabel: string;
+  widthMm: number;
+  heightMm: number;
+  bleedMm: number;
+  safeMarginMm: number;
+  dpi: number;
+  minImageDpi: number;
+  trimShape: "rectangle" | "circle";
+  cropMarks: boolean;
+  adminConfirmed: true;
+}
+
 export interface Product {
   id: string;
   slug: string;
   name: string;
-  category: Category;
+  category: string;
   tagline: string;
   description: string;
   basePrice: number;
@@ -47,14 +60,36 @@ export interface Product {
   finishes: ProductOption[];
   turnaround: ProductOption[];
   features: string[];
+  printSpecifications?: Record<string, ProductPrintSpecification>;
   featured?: boolean;
   trending?: boolean;
   active: boolean;
   stockCount: number;
 }
 
+export type DesignTemplateStatus = "draft" | "published";
+
+export interface DesignTemplateSummary {
+  id: string;
+  name: string;
+  productId: string;
+  productName: string;
+  productSlug: string;
+  status?: DesignTemplateStatus;
+  uses?: number;
+  updatedAt: string;
+}
+
+export interface AdminDesignTemplate extends DesignTemplateSummary {
+  canvasJson: Record<string, unknown>;
+  canvasWidth: number | null;
+  canvasHeight: number | null;
+  printableArea: Record<string, unknown>;
+}
+
 export interface CartItem {
   id: string;
+  productId?: string;
   productSlug: string;
   productName: string;
   from: string;
@@ -215,19 +250,6 @@ export interface ProductionJob {
   priority: "Low" | "Normal" | "High" | "Urgent";
   assignee: string;
   due: string;
-}
-
-export interface Template {
-  id: string;
-  name: string;
-  category: Category;
-  product: string;
-  uses: number;
-  updated: string;
-  from: string;
-  to: string;
-  icon: string;
-  status: "Live" | "Draft";
 }
 
 export interface PricingRule {

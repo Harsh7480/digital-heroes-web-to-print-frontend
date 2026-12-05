@@ -41,7 +41,13 @@ export function LoginForm({ mode = "customer" }: { mode?: "customer" | "admin" }
       router.push(
         mode === "admin"
           ? "/admin"
-          : getSafeRedirectPath(user.role === "admin" ? "/admin" : "/dashboard")
+          : getSafeRedirectPath(
+              user.role === "admin"
+                ? "/admin"
+                : user.role === "staff"
+                  ? "/admin/production"
+                  : "/dashboard"
+            )
       );
     } catch (error) {
       setServerError(

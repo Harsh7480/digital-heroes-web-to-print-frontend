@@ -19,7 +19,7 @@ import { ProductCard } from "@/components/public/product-card";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Rating } from "@/components/ui/rating";
-import { getProduct, products } from "@/lib/data";
+import { findPublicProduct, loadPublicProducts } from "@/lib/product-catalogue";
 import { formatCurrency } from "@/lib/utils";
 
 export async function generateMetadata({
@@ -28,7 +28,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const product = getProduct(slug);
+  const product = await findPublicProduct(slug);
   if (!product) return { title: "Product not found" };
   return {
     title: product.name,
@@ -49,9 +49,10 @@ export default async function ProductDetailsPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const product = getProduct(slug);
+  const product = await findPublicProduct(slug);
   if (!product) notFound();
 
+  const products = await loadPublicProducts();
   const related = products
     .filter((item) => item.id !== product.id)
     .sort((a, b) => {

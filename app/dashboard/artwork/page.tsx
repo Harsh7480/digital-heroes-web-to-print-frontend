@@ -106,7 +106,7 @@ export default function CustomerArtworkPage() {
 
     setProgress(0);
     try {
-      await uploadFile<ArtworkUpload[]>("/uploads/artwork", file, setProgress);
+      await uploadFile<ArtworkUpload>("/uploads/artwork", file, setProgress);
       setNotice("Artwork uploaded successfully.");
       await loadData();
     } catch (uploadError) {

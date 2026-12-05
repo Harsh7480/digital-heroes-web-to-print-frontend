@@ -24,7 +24,7 @@ import type { Product, ProductOption } from "@/lib/types";
 import { ProductThumb } from "./product-thumb";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { computePrice } from "@/lib/pricing";
+import { requestPriceQuote, type PriceQuote } from "@/lib/pricing";
 import { uploadFile } from "@/lib/api";
 import { useAuth } from "@/lib/store/auth-context";
 import { useCart } from "@/lib/store/cart-context";
@@ -101,6 +101,9 @@ export function Configurator({ product }: { product: Product }) {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [added, setAdded] = useState(false);
+  const [price, setPrice] = useState<PriceQuote | null>(null);
+  const [pricingLoading, setPricingLoading] = useState(true);
+  const [pricingError, setPricingError] = useState<string | null>(null);
   const extraOptionGroups = Object.entries(product.configurationOptions ?? {}).filter(
     ([key, options]) =>
       options.length > 0 &&
@@ -113,17 +116,48 @@ export function Configurator({ product }: { product: Product }) {
     };
   }, [previewUrl]);
 
-  const price = useMemo(
-    () =>
-      computePrice(product, {
-        size,
-        stock,
-        finish,
-        turnaround,
-        quantity: Math.max(1, quantity || product.minQty),
-      }),
-    [product, size, stock, finish, turnaround, quantity]
+  const configuration = useMemo(
+    () => ({
+      ...additionalOptions,
+      ...(size ? { size } : {}),
+      ...(stock ? { material: stock, stock } : {}),
+      ...(finish ? { finish } : {}),
+      ...(turnaround ? { turnaround } : {}),
+    }),
+    [additionalOptions, size, stock, finish, turnaround]
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    setPrice(null);
+    setPricingError(null);
+    setPricingLoading(true);
+    const timeout = window.setTimeout(() => {
+      requestPriceQuote(
+        product.id,
+        Math.max(1, quantity || product.minQty),
+        configuration
+      )
+        .then((quote) => {
+          if (!cancelled) setPrice(quote);
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) {
+            setPricingError(
+              error instanceof Error ? error.message : "Unable to calculate this price."
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setPricingLoading(false);
+        });
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [product.id, product.minQty, quantity, configuration]);
 
   const step = product.minQty >= 100 ? 50 : product.minQty >= 25 ? 10 : 1;
   const presets = [
@@ -147,14 +181,9 @@ export function Configurator({ product }: { product: Product }) {
   };
 
   const handleAdd = () => {
-    const configuration = {
-      ...additionalOptions,
-      ...(size ? { size } : {}),
-      ...(stock ? { material: stock, stock } : {}),
-      ...(finish ? { finish } : {}),
-      ...(turnaround ? { turnaround } : {}),
-    };
+    if (!price) return;
     addItem({
+      productId: product.id,
       productSlug: product.slug,
       productName: product.name,
       from: product.from,
@@ -201,13 +230,11 @@ export function Configurator({ product }: { product: Product }) {
     }
 
     try {
-      const uploads = await uploadFile<Array<{ id: string; originalName: string; mimeType: string }>>(
+      const uploaded = await uploadFile<{ id: string; originalName: string; mimeType: string }>(
         "/uploads/artwork",
         file,
         setUploadProgress
       );
-      const uploaded = uploads[0];
-      if (!uploaded) throw new Error("The server did not return the uploaded artwork.");
       setArtwork({ id: uploaded.id, name: uploaded.originalName, mimeType: uploaded.mimeType });
       if (["png", "jpg", "jpeg"].includes(extension || "")) {
         setPreviewUrl(URL.createObjectURL(file));
@@ -254,7 +281,7 @@ export function Configurator({ product }: { product: Product }) {
           </div>
           <div className="grid grid-cols-3 divide-x divide-slate-100 border-t border-slate-100">
             {[
-              { label: "Unit price", value: formatCurrency(price.unitPrice) },
+              { label: "Unit price", value: price ? formatCurrency(price.unitPrice) : "Updating…" },
               { label: "Finish", value: finish },
               { label: "Turnaround", value: turnaround.replace(/\s*\(.*\)/, "") },
             ].map((item) => (
@@ -465,9 +492,9 @@ export function Configurator({ product }: { product: Product }) {
           <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-sm">
             <Row
               label={`Unit price × ${Math.max(1, quantity).toLocaleString()}`}
-              value={formatCurrency(price.subtotal)}
+              value={price ? formatCurrency(price.subtotal) : "Updating…"}
             />
-            {price.discount > 0 ? (
+            {price && price.discount > 0 ? (
               <div className="flex items-center justify-between text-emerald-600">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4" /> {price.tierLabel}
@@ -475,14 +502,25 @@ export function Configurator({ product }: { product: Product }) {
                 <span className="font-semibold">−{formatCurrency(price.discount)}</span>
               </div>
             ) : null}
+            {price ? (
+              <Row
+                label={`${price.taxType} (${(price.gstRate * 100).toFixed(0)}%)`}
+                value={formatCurrency(price.gst)}
+              />
+            ) : null}
           </div>
 
           <div className="mt-4 flex items-end justify-between rounded-xl bg-slate-50 px-4 py-3">
             <span className="text-sm font-semibold text-slate-700">Total</span>
             <span className="text-2xl font-black tracking-tight text-slate-900">
-              {formatCurrency(price.total)}
+              {price ? formatCurrency(price.total) : "—"}
             </span>
           </div>
+          {pricingError ? (
+            <p role="alert" className="mt-3 text-xs font-medium text-rose-700">
+              {pricingError}
+            </p>
+          ) : null}
 
           {added ? (
             <div className="mt-4 rounded-xl bg-emerald-50 p-3.5 ring-1 ring-inset ring-emerald-200">
@@ -506,9 +544,14 @@ export function Configurator({ product }: { product: Product }) {
               </div>
             </div>
           ) : (
-            <Button size="lg" className="mt-4 w-full" onClick={handleAdd}>
+            <Button
+              size="lg"
+              className="mt-4 w-full"
+              onClick={handleAdd}
+              disabled={pricingLoading || !price}
+            >
               <ShoppingBag className="h-4 w-4" /> Add to cart ·{" "}
-              {formatCurrency(price.total)}
+              {price ? formatCurrency(price.total) : "…"}
             </Button>
           )}
 

@@ -1,16 +1,18 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
   DollarSign,
+  ImagePlus,
   LoaderCircle,
   Package,
   Pencil,
   Plus,
   Search,
   Tags,
+  Upload,
   X,
 } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -19,7 +21,7 @@ import { StatCard } from "@/components/dashboard/stat-card";
 import { ProductThumb } from "@/components/public/product-thumb";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, apiUrl, uploadFile } from "@/lib/api";
 import { cn, formatCurrency, formatNumber } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
@@ -50,6 +52,8 @@ interface AdminProduct {
   from?: string;
   to?: string;
   icon?: string | null;
+  image?: string | null;
+  imageUploadId?: string | null;
   tags: string[];
   features: string[];
   featured: boolean;
@@ -71,6 +75,7 @@ interface ProductForm {
   basePrice: string;
   minQty: string;
   tagline: string;
+  imageUploadId: string | null;
 }
 
 const blankForm: ProductForm = {
@@ -79,6 +84,7 @@ const blankForm: ProductForm = {
   basePrice: "",
   minQty: "1",
   tagline: "",
+  imageUploadId: null,
 };
 
 type ProductStatusFilter = "all" | "active" | "inactive" | "archived";
@@ -104,6 +110,29 @@ export default function AdminProductsPage() {
   const [editing, setEditing] = useState<AdminProduct | null>(null);
   const [form, setForm] = useState<ProductForm>(blankForm);
   const [formError, setFormError] = useState<string | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const previewObjectUrl = useRef<string | null>(null);
+
+  useEffect(
+    () => () => {
+      if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current);
+    },
+    []
+  );
+
+  const setPreview = (url: string | null, ownsUrl = false) => {
+    if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current);
+    previewObjectUrl.current = ownsUrl ? url : null;
+    setImagePreview(url);
+  };
+
+  const closeModal = () => {
+    if (saving) return;
+    setModalOpen(false);
+    setImageFile(null);
+    setPreview(null);
+  };
 
   useEffect(() => {
     let active = true;
@@ -187,6 +216,8 @@ export default function AdminProductsPage() {
       ...blankForm,
       categoryId: categories.find((item) => item.active)?.id ?? "",
     });
+    setImageFile(null);
+    setPreview(null);
     setFormError(null);
     setModalOpen(true);
   };
@@ -199,7 +230,10 @@ export default function AdminProductsPage() {
       basePrice: String(product.basePrice),
       minQty: String(product.minQty),
       tagline: product.tagline ?? "",
+      imageUploadId: product.imageUploadId ?? null,
     });
+    setImageFile(null);
+    setPreview(product.image ? apiUrl(product.image) : null);
     setFormError(null);
     setModalOpen(true);
   };
@@ -231,12 +265,23 @@ export default function AdminProductsPage() {
     setSaving(true);
     setFormError(null);
     try {
+      let imageUploadId = form.imageUploadId;
+      if (imageFile) {
+        const uploaded = await uploadFile<{ id: string } | Array<{ id: string }>>(
+          "/uploads/images",
+          imageFile
+        );
+        const imageUpload = Array.isArray(uploaded) ? uploaded[0] : uploaded;
+        if (!imageUpload?.id) throw new Error("The product image upload did not return an upload ID.");
+        imageUploadId = imageUpload.id;
+      }
       const body = {
         name,
         ...(editing && form.categoryId === editing.categoryId ? {} : { categoryId: form.categoryId }),
         basePrice,
         minQty,
         tagline: form.tagline.trim() || null,
+        imageUploadId,
       };
       if (editing) {
         await apiRequest(`/admin/products/${encodeURIComponent(editing.id)}`, {
@@ -249,6 +294,8 @@ export default function AdminProductsPage() {
         setNotice(`${name} added to the catalogue.`);
       }
       setModalOpen(false);
+      setImageFile(null);
+      setPreview(null);
       refresh();
     } catch (saveError: unknown) {
       setFormError(saveError instanceof Error ? saveError.message : "Product could not be saved.");
@@ -429,6 +476,7 @@ export default function AdminProductsPage() {
                             icon={product.icon || "Package"}
                             from={product.from || "#4f46e5"}
                             to={product.to || "#7c3aed"}
+                            image={product.image ? apiUrl(product.image) : undefined}
                             className="h-10 w-10 shrink-0 rounded-lg"
                             iconClassName="h-1/2 w-1/2"
                           />
@@ -496,11 +544,11 @@ export default function AdminProductsPage() {
 
       {modalOpen ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto p-4">
-          <button type="button" className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={() => !saving && setModalOpen(false)} aria-label="Close product form" />
+          <button type="button" className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={closeModal} aria-label="Close product form" />
           <form onSubmit={save} className="relative my-auto w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900">{editing ? "Edit product" : "New product"}</h2>
-              <button type="button" disabled={saving} onClick={() => setModalOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Close">
+              <button type="button" disabled={saving} onClick={closeModal} className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Close">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -528,10 +576,73 @@ export default function AdminProductsPage() {
               <Field label="Short tagline" htmlFor="product-tagline" optional>
                 <Input id="product-tagline" maxLength={240} value={form.tagline} onChange={(event) => setForm((current) => ({ ...current, tagline: event.target.value }))} placeholder="One-line description" />
               </Field>
+              <Field
+                label="Product image"
+                htmlFor="product-image"
+                optional
+                hint="Upload a PNG, JPG or SVG image. It will be shown on the public product catalogue."
+                className="sm:col-span-2"
+              >
+                <div className="flex flex-col gap-3 rounded-xl border border-dashed border-slate-300 p-3 sm:flex-row sm:items-center">
+                  {imagePreview ? (
+                    <img
+                      src={imagePreview}
+                      alt="Product image preview"
+                      className="h-24 w-32 rounded-lg bg-slate-100 object-cover"
+                    />
+                  ) : (
+                    <div className="grid h-24 w-32 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-400">
+                      <ImagePlus className="h-7 w-7" />
+                    </div>
+                  )}
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="product-image"
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-200"
+                    >
+                      <Upload className="h-4 w-4" />
+                      {imageFile ? "Choose another image" : imagePreview ? "Replace image" : "Choose image"}
+                    </label>
+                    <input
+                      id="product-image"
+                      type="file"
+                      accept="image/png,image/jpeg,image/svg+xml"
+                      className="sr-only"
+                      disabled={saving}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] ?? null;
+                        event.currentTarget.value = "";
+                        if (!file) return;
+                        if (!["image/png", "image/jpeg", "image/svg+xml"].includes(file.type)) {
+                          setFormError("Choose a PNG, JPG or SVG image.");
+                          return;
+                        }
+                        setFormError(null);
+                        setImageFile(file);
+                        setPreview(URL.createObjectURL(file), true);
+                      }}
+                    />
+                    {imagePreview ? (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          setImageFile(null);
+                          setForm((current) => ({ ...current, imageUploadId: null }));
+                          setPreview(null);
+                        }}
+                        className="rounded-xl px-3 py-2 text-sm font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        Remove image
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </Field>
             </div>
             <p className="mt-3 text-xs text-slate-500">The backend validates and stores all pricing and quantity values.</p>
             <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button type="button" variant="outline" disabled={saving} onClick={() => setModalOpen(false)}>Cancel</Button>
+              <Button type="button" variant="outline" disabled={saving} onClick={closeModal}>Cancel</Button>
               <Button type="submit" disabled={saving || !categories.some((item) => item.active)}>
                 {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                 {editing ? "Save changes" : "Add product"}

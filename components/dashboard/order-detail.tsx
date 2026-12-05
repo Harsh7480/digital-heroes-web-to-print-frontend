@@ -13,7 +13,6 @@ import {
   MapPin,
   MessageSquare,
   PackageCheck,
-  Truck,
 } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
@@ -47,6 +46,7 @@ interface CustomerOrder {
   orderNumber: string;
   createdAt: string;
   status: string;
+  deliveryStatus: string;
   productionStage: string;
   subtotal: number | string;
   discount: number | string;
@@ -80,9 +80,16 @@ interface ProductionHistoryEntry {
 
 interface OrderStatus {
   status: string;
+  deliveryStatus: string;
   productionStage: string;
   progress: number;
   history: OrderHistoryEntry[];
+  deliveryHistory: Array<{
+    id: string;
+    deliveryStatus: string;
+    note: string | null;
+    createdAt: string;
+  }>;
   productionHistory: ProductionHistoryEntry[];
 }
 
@@ -119,20 +126,11 @@ interface ArtworkHistoryResponse {
   history: ArtworkReview[];
 }
 
-interface ProductionFile {
-  id: string;
-  fileName: string;
-  fileType: "pdf" | "png";
-  status: "processing" | "ready" | "failed" | "flagged";
-  downloadUrl: string;
-}
-
 interface OrderPageData {
   order: CustomerOrder;
   orderStatus: OrderStatus;
   proofs: Proof[];
   artwork: ArtworkHistoryResponse[];
-  productionFiles: ProductionFile[];
   artworkError: boolean;
 }
 
@@ -147,10 +145,15 @@ function statusLabel(status: string): string {
   const labels: Record<string, string> = {
     pending: "Pending",
     pending_payment: "Payment Due",
+    order_placed: "Order placed",
     paid: "Paid",
     in_production: "In Production",
+    shipped_in_transit: "Shipped / In transit",
+    out_for_delivery: "Out for delivery",
     shipped: "Shipped",
     delivered: "Delivered",
+    delivery_failed: "Delivery failed",
+    returned: "Returned",
     cancellation_requested: "Cancellation Requested",
     cancelled: "Cancelled",
     failed: "Failed",
@@ -248,11 +251,10 @@ function formatDateTime(value: string): string {
 }
 
 async function loadOrderPage(id: string): Promise<OrderPageData> {
-  const [order, orderStatus, proofs, productionFiles] = await Promise.all([
+  const [order, orderStatus, proofs] = await Promise.all([
     apiRequest<CustomerOrder>(`/orders/${encodeURIComponent(id)}`),
     apiRequest<OrderStatus>(`/orders/${encodeURIComponent(id)}/status`),
     apiRequest<Proof[]>(`/proofs/order/${encodeURIComponent(id)}`),
-    apiRequest<ProductionFile[]>(`/production-files/order/${encodeURIComponent(id)}`),
   ]);
   const uploadIds = [...new Set(order.items.map((item) => item.uploadId).filter((value): value is string => Boolean(value)))];
   const artworkResults = await Promise.allSettled(
@@ -268,7 +270,6 @@ async function loadOrderPage(id: string): Promise<OrderPageData> {
     orderStatus,
     proofs,
     artwork,
-    productionFiles,
     artworkError: artworkResults.some((result) => result.status === "rejected"),
   };
 }
@@ -320,6 +321,12 @@ export function OrderDetail({ id }: { id: string }) {
         id: `order-${entry.id}`,
         createdAt: entry.createdAt,
         label: `Order: ${statusLabel(entry.status)}${entry.productionStage ? ` · ${stageLabel(entry.productionStage)}` : ""}`,
+        note: entry.note,
+      })),
+      ...data.orderStatus.deliveryHistory.map((entry) => ({
+        id: `delivery-${entry.id}`,
+        createdAt: entry.createdAt,
+        label: `Delivery: ${statusLabel(entry.deliveryStatus)}`,
         note: entry.note,
       })),
       ...data.orderStatus.productionHistory.map((entry) => ({
@@ -459,6 +466,7 @@ export function OrderDetail({ id }: { id: string }) {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard label="Order status" value={statusLabel(order.status)} />
+        <SummaryCard label="Delivery status" value={statusLabel(orderStatus.deliveryStatus)} />
         <SummaryCard label="Production status" value={stageLabel(order.productionStage)} />
         <SummaryCard label="Payment status" value={statusLabel(order.payment?.status || "unavailable")} />
         <SummaryCard
@@ -718,44 +726,6 @@ export function OrderDetail({ id }: { id: string }) {
             )}
           </section>
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">Production files</h2>
-                <p className="mt-1 text-xs text-slate-500">Only ready files are available for private download.</p>
-              </div>
-              <Truck className="h-5 w-5 text-brand-600" />
-            </div>
-            {data.productionFiles.length ? (
-              <div className="mt-4 divide-y divide-slate-100">
-                {data.productionFiles.map((file) => (
-                  <div key={file.id} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-800">{file.fileName}</p>
-                      <p className="mt-1 text-xs text-slate-500">{file.fileType.toUpperCase()} · {statusLabel(file.status)}</p>
-                    </div>
-                    {file.status === "ready" ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={downloadingId === file.id}
-                        onClick={() => void download(file.id, file.fileName, file.downloadUrl)}
-                      >
-                        {downloadingId === file.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                        Download
-                      </Button>
-                    ) : (
-                      <StatusBadge status={statusLabel(file.status)} />
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
-                Production files will appear here when generated and ready.
-              </p>
-            )}
-          </section>
         </div>
 
         <aside className="space-y-4">

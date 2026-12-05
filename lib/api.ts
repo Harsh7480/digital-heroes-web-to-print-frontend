@@ -14,6 +14,11 @@ function apiEndpoint(path: string): string {
   return `${API_BASE_URL}${route}`;
 }
 
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return apiEndpoint(path);
+}
+
 export interface StoredAuthSession {
   user: User;
 }
@@ -21,12 +26,24 @@ export interface StoredAuthSession {
 interface ApiEnvelope<T> {
   success: boolean;
   data?: T;
+  meta?: unknown;
   message?: string;
+}
+
+export interface ApiResponse<T> {
+  data: T;
+  meta?: unknown;
 }
 
 interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
   authenticated?: boolean;
+}
+
+export class ApiResponseError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
 }
 
 class ApiStatusError extends Error {
@@ -78,7 +95,7 @@ export function clearAuthSession(): void {
   window.dispatchEvent(new Event("dh:auth-expired"));
 }
 
-async function readEnvelope<T>(response: Response): Promise<T> {
+async function readEnvelope<T>(response: Response): Promise<ApiResponse<T>> {
   let envelope: ApiEnvelope<T>;
   try {
     envelope = (await response.json()) as ApiEnvelope<T>;
@@ -87,9 +104,12 @@ async function readEnvelope<T>(response: Response): Promise<T> {
   }
 
   if (!response.ok || envelope.success !== true || envelope.data === undefined) {
-    throw new Error(envelope.message || `Request failed (${response.status}).`);
+    throw new ApiResponseError(
+      envelope.message || `Request failed (${response.status}).`,
+      response.status
+    );
   }
-  return envelope.data;
+  return { data: envelope.data, meta: envelope.meta };
 }
 
 let refreshRequest: Promise<boolean> | null = null;
@@ -124,10 +144,10 @@ function refreshAuthSession(): Promise<boolean> {
   return refreshRequest;
 }
 
-export async function apiRequest<T>(
+async function requestApi<T>(
   path: string,
   options: RequestOptions = {}
-): Promise<T> {
+): Promise<ApiResponse<T>> {
   const { body, authenticated = true, headers: requestHeaders, ...requestOptions } = options;
   const send = () => {
     const headers = new Headers(requestHeaders);
@@ -151,6 +171,21 @@ export async function apiRequest<T>(
     }
   }
   return readEnvelope<T>(response);
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {}
+): Promise<T> {
+  const response = await requestApi<T>(path, options);
+  return response.data;
+}
+
+export async function apiRequestWithMeta<T>(
+  path: string,
+  options: RequestOptions = {}
+): Promise<ApiResponse<T>> {
+  return requestApi<T>(path, options);
 }
 
 export async function uploadFile<T>(

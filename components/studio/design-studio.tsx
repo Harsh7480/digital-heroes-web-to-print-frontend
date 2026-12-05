@@ -11,6 +11,8 @@ import {
   Download,
   ImagePlus,
   Layers,
+  LayoutTemplate,
+  LoaderCircle,
   Minus,
   MousePointer2,
   Palette,
@@ -25,13 +27,25 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { Button, buttonClasses } from "@/components/ui/button";
-import { products } from "@/lib/data";
-import { computePrice } from "@/lib/pricing";
+import { requestCartItemQuote } from "@/lib/pricing";
+import type { PriceQuote } from "@/lib/pricing";
 import { apiRequest, fetchPrivateFile, uploadFile } from "@/lib/api";
-import { getDesignMetrics, type DesignMetrics } from "@/lib/design-metrics";
+import {
+  getDesignMetrics,
+  getPersistedDesignMetrics,
+  type DesignMetrics,
+} from "@/lib/design-metrics";
+import { loadPublicProducts } from "@/lib/product-catalogue";
+import { createDesignFromTemplate, templatesForProduct } from "@/lib/template-workflow.js";
 import { useAuth } from "@/lib/store/auth-context";
 import { useCart } from "@/lib/store/cart-context";
+import type {
+  AdminDesignTemplate,
+  DesignTemplateSummary,
+  Product,
+} from "@/lib/types";
 import { cn, formatCurrency } from "@/lib/utils";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -69,14 +83,22 @@ interface DesignRecord {
   updatedAt?: string;
 }
 
-interface ProductRecord {
-  id: string;
-}
-
 interface UploadedAsset {
   id: string;
   downloadUrl: string;
 }
+
+const EMPTY_CANVAS_METRICS: DesignMetrics = {
+  widthMm: 100,
+  heightMm: 100,
+  bleedMm: 3,
+  safeMarginMm: 4,
+  canvasWidth: 720,
+  canvasHeight: 720,
+  pixelsPerMm: 720 / 106,
+  trimShape: "rectangle",
+  approximate: true,
+};
 
 function configureArtboard(canvas: any, metrics: DesignMetrics, fabric: any): void {
   canvas.getObjects()
@@ -196,9 +218,17 @@ function labelFor(type: string): string {
 export function DesignStudio({
   initialSlug,
   initialDesignId,
+  initialProductId,
+  initialTemplateId,
+  initialTemplateName,
+  templateMode = false,
 }: {
   initialSlug?: string;
   initialDesignId?: string;
+  initialProductId?: string;
+  initialTemplateId?: string;
+  initialTemplateName?: string;
+  templateMode?: boolean;
 }) {
   const canvasEl = useRef<HTMLCanvasElement>(null);
   const canvasStageRef = useRef<HTMLDivElement>(null);
@@ -217,17 +247,25 @@ export function DesignStudio({
 
   const { user, ready: authReady } = useAuth();
   const { addItem } = useCart();
+  const router = useRouter();
 
-  const [slug, setSlug] = useState(initialSlug ?? products[0].slug);
-  const [sizeLabel, setSizeLabel] = useState(
-    products.find((item) => item.slug === initialSlug)?.sizes[0]?.label ??
-      products[0].sizes[0].label
-  );
-  const [designName, setDesignName] = useState("Untitled design");
+  const [availableProducts, setAvailableProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [productsError, setProductsError] = useState<string | null>(null);
+  const [productReloadKey, setProductReloadKey] = useState(0);
+  const [slug, setSlug] = useState(initialSlug ?? "");
+  const [sizeLabelState, setSizeLabelState] = useState("");
+  const [designName, setDesignName] = useState(initialTemplateName ?? "Untitled design");
   const [designId, setDesignId] = useState<string | null>(null);
+  const [designProductId, setDesignProductId] = useState<string | null>(null);
+  const [designProductName, setDesignProductName] = useState<string | null>(null);
+  const [savedDesignMetrics, setSavedDesignMetrics] = useState<DesignMetrics | null>(null);
+  const [savedDesignSizeLabel, setSavedDesignSizeLabel] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loadingDesign, setLoadingDesign] = useState(Boolean(initialDesignId));
+  const [loadingDesign, setLoadingDesign] = useState(
+    Boolean(initialDesignId || initialTemplateId)
+  );
   const [selected, setSelected] = useState<SelectedProps | null>(null);
   const [layers, setLayers] = useState<LayerInfo[]>([]);
   const [objectCount, setObjectCount] = useState(0);
@@ -236,21 +274,147 @@ export function DesignStudio({
   const [fitScale, setFitScale] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [toast, setToast] = useState<string | null>(null);
+  const [defaultPrice, setDefaultPrice] = useState<PriceQuote | null>(null);
+  const [priceError, setPriceError] = useState<string | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [availableTemplates, setAvailableTemplates] = useState<DesignTemplateSummary[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  const [templateReloadKey, setTemplateReloadKey] = useState(0);
+  const [selectingTemplateId, setSelectingTemplateId] = useState<string | null>(null);
+  const [savingTemplate, setSavingTemplate] = useState(false);
 
-  const product = products.find((item) => item.slug === slug) ?? products[0];
+  const product = availableProducts.find((item) => item.slug === slug) ?? null;
+  const sizeLabel =
+    savedDesignSizeLabel ||
+    product?.sizes.find((option) => option.label === sizeLabelState)?.label ||
+    product?.sizes[0]?.label ||
+    sizeLabelState;
   const metrics = useMemo(
-    () => getDesignMetrics(product, sizeLabel),
-    [product, sizeLabel]
+    () =>
+      product
+        ? savedDesignMetrics ?? getDesignMetrics(product, sizeLabel)
+        : savedDesignMetrics ?? EMPTY_CANVAS_METRICS,
+    [product, savedDesignMetrics, sizeLabel]
   );
   const metricsRef = useRef(metrics);
   metricsRef.current = metrics;
-  const defaultPrice = computePrice(product, {
-    size: sizeLabel,
-    stock: product.stocks[0].label,
-    finish: product.finishes[0].label,
-    turnaround: product.turnaround[0].label,
-    quantity: product.minQty,
-  });
+
+  useEffect(() => {
+    let active = true;
+    setProductsLoading(true);
+    setProductsError(null);
+    loadPublicProducts()
+      .then((products) => {
+        if (!active) return;
+        const activeProducts = products.filter((item) => item.active);
+        setAvailableProducts(activeProducts);
+        const initialProduct = activeProducts.find((item) => item.id === initialProductId);
+        setSlug((current) => current || initialProduct?.slug || activeProducts[0]?.slug || "");
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setAvailableProducts([]);
+          setProductsError(
+            error instanceof Error ? error.message : "The product catalogue could not be loaded."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setProductsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [initialProductId, productReloadKey]);
+
+  const selectedProductId = product?.id ?? null;
+
+  useEffect(() => {
+    if (!templatesOpen || user?.role !== "customer" || !selectedProductId) {
+      setAvailableTemplates([]);
+      setTemplatesError(null);
+      return;
+    }
+
+    let active = true;
+    setTemplatesLoading(true);
+    setTemplatesError(null);
+    apiRequest<DesignTemplateSummary[]>(
+      `/templates?productId=${encodeURIComponent(selectedProductId)}`
+    )
+      .then((templates) => {
+        if (active) setAvailableTemplates(templatesForProduct(templates, selectedProductId));
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setTemplatesError(
+            error instanceof Error ? error.message : "Could not load product templates."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setTemplatesLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedProductId, templateReloadKey, templatesOpen, user?.role]);
+
+  useEffect(() => {
+    if (productsLoading) return;
+    const refreshCatalogue = () => setProductReloadKey((value) => value + 1);
+    window.addEventListener("focus", refreshCatalogue);
+    return () => window.removeEventListener("focus", refreshCatalogue);
+  }, [productsLoading]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setDefaultPrice(null);
+    setPriceError(null);
+    if (!product) {
+      setPriceError(
+        productsError ??
+          (designProductId
+            ? "This saved design's product is not currently available for new orders."
+            : "Select an active product to see its price.")
+      );
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    requestCartItemQuote({
+      id: "design-studio-quote",
+      productId: product.id,
+      productSlug: product.slug,
+      productName: product.name,
+      from: product.from,
+      to: product.to,
+      icon: product.icon,
+      size: sizeLabel,
+      stock: product.stocks[0]?.label ?? "",
+      finish: product.finishes[0]?.label ?? "",
+      turnaround: product.turnaround[0]?.label ?? "",
+      quantity: product.minQty,
+      unitPrice: 0,
+      total: 0,
+    })
+      .then((quote) => {
+        if (!cancelled) setDefaultPrice(quote);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setPriceError(error instanceof Error ? error.message : "Unable to calculate this price.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [designProductId, product, productsError, sizeLabel]);
 
   const refreshLayers = useCallback(() => {
     const canvas = fabricRef.current;
@@ -438,33 +602,74 @@ export function DesignStudio({
   );
 
   useEffect(() => {
-    if (!initialDesignId || !authReady || !ready || designLoadStartedRef.current) return;
+    if (
+      (!initialDesignId && !initialTemplateId) ||
+      !authReady ||
+      !ready ||
+      productsLoading ||
+      designLoadStartedRef.current
+    ) return;
     if (!user) {
       setLoadingDesign(false);
-      setToast("Sign in to reopen a saved design.");
+      setToast("Sign in to reopen this saved design or template.");
+      return;
+    }
+    if (initialTemplateId && user.role !== "admin") {
+      setLoadingDesign(false);
+      setToast("Only an administrator can edit reusable templates.");
       return;
     }
 
     designLoadStartedRef.current = true;
     void (async () => {
       try {
-        const design = await apiRequest<DesignRecord>(`/designs/${initialDesignId}`);
-        const targetProduct =
-          products.find((item) => item.slug === design.productSlug) ?? products[0];
+        let design: DesignRecord;
+        if (initialTemplateId) {
+          const template = await apiRequest<AdminDesignTemplate>(
+            `/admin/templates/${initialTemplateId}`
+          );
+          design = {
+            id: template.id,
+            name: template.name,
+            productId: template.productId,
+            productSlug: template.productSlug,
+            productName: template.productName,
+            canvasJson: template.canvasJson,
+            canvasWidth: template.canvasWidth,
+            canvasHeight: template.canvasHeight,
+            printableArea: template.printableArea,
+            assets: [],
+            thumbnailUrl: null,
+          };
+        } else {
+          design = await apiRequest<DesignRecord>(`/designs/${initialDesignId}`);
+        }
+        const targetProduct = design.productId
+          ? availableProducts.find((item) => item.id === design.productId) ?? null
+          : availableProducts.find((item) => item.slug === design.productSlug) ?? null;
         const targetSize =
           typeof design.printableArea?.sizeLabel === "string"
             ? design.printableArea.sizeLabel
-            : targetProduct.sizes[0].label;
-        const targetMetrics = getDesignMetrics(targetProduct, targetSize);
+            : targetProduct?.sizes[0]?.label ?? "";
+        const storedMetrics = getPersistedDesignMetrics(design.printableArea ?? {});
+        const targetMetrics =
+          storedMetrics ??
+          (targetProduct ? getDesignMetrics(targetProduct, targetSize) : EMPTY_CANVAS_METRICS);
         const hydratedJson = JSON.parse(JSON.stringify(design.canvasJson)) as Record<string, any>;
-        const savedPixelsPerMm = Number(design.printableArea?.pixelsPerMm);
-        const savedBleedMm = Number(design.printableArea?.bleedMm ?? 3);
+        const legacyWidthMm = Number(design.printableArea?.widthMm);
+        const legacyHeightMm = Number(design.printableArea?.heightMm);
+        const recordedWidth = Number(design.canvasWidth);
+        const recordedHeight = Number(design.canvasHeight);
         const savedWidth =
-          Number(design.canvasWidth) ||
-          (Number(design.printableArea?.widthMm) + savedBleedMm * 2) * savedPixelsPerMm;
+          recordedWidth > 0 &&
+          (!Number.isFinite(legacyWidthMm) || Math.abs(recordedWidth - legacyWidthMm) > 0.01)
+            ? recordedWidth
+            : targetMetrics.canvasWidth;
         const savedHeight =
-          Number(design.canvasHeight) ||
-          (Number(design.printableArea?.heightMm) + savedBleedMm * 2) * savedPixelsPerMm;
+          recordedHeight > 0 &&
+          (!Number.isFinite(legacyHeightMm) || Math.abs(recordedHeight - legacyHeightMm) > 0.01)
+            ? recordedHeight
+            : targetMetrics.canvasHeight;
         if (savedWidth > 0 && savedHeight > 0) {
           rescaleDesignObjects(
             hydratedJson,
@@ -487,10 +692,14 @@ export function DesignStudio({
           object.assetUploadId = assetId;
         }
 
-        setDesignId(design.id);
+        setDesignId(initialTemplateId ? null : design.id);
+        setDesignProductId(design.productId);
+        setDesignProductName(design.productName ?? design.productSlug ?? null);
         setDesignName(design.name);
-        setSlug(targetProduct.slug);
-        setSizeLabel(targetSize);
+        setSlug(targetProduct?.slug ?? "");
+        setSizeLabelState(targetSize);
+        setSavedDesignSizeLabel(targetSize);
+        setSavedDesignMetrics(storedMetrics ?? (targetProduct ? null : EMPTY_CANVAS_METRICS));
 
         const canvas = fabricRef.current;
         if (!canvas || !fabricModuleRef.current) {
@@ -507,7 +716,9 @@ export function DesignStudio({
       } catch (error) {
         restoringRef.current = false;
         setToast(
-          error instanceof Error ? error.message : "Could not reopen this saved design."
+          error instanceof Error
+            ? error.message
+            : "Could not reopen this saved design or template."
         );
       } finally {
         setLoadingDesign(false);
@@ -516,7 +727,10 @@ export function DesignStudio({
   }, [
     authReady,
     initialDesignId,
+    initialTemplateId,
     pushHistory,
+    availableProducts,
+    productsLoading,
     ready,
     refreshLayers,
     user,
@@ -828,20 +1042,21 @@ export function DesignStudio({
       setToast("Sign in or create an account to save designs to your library.");
       return null;
     }
+    const productId = product?.id ?? designProductId;
+    if (!productId) {
+      setToast("Select an active product before saving a new design.");
+      return null;
+    }
 
     setSaving(true);
     try {
-      const backendProduct = await apiRequest<ProductRecord>(
-        `/products/slug/${encodeURIComponent(product.slug)}`,
-        { authenticated: false }
-      );
       const canvasJson = serializeCanvas(canvas);
       const payload = {
         name: designName.trim() || "Untitled design",
-        productId: backendProduct.id,
+        productId,
         canvasJson,
-        canvasWidth: metrics.widthMm,
-        canvasHeight: metrics.heightMm,
+        canvasWidth: metrics.canvasWidth,
+        canvasHeight: metrics.canvasHeight,
         printableArea: {
           widthMm: metrics.widthMm,
           heightMm: metrics.heightMm,
@@ -870,6 +1085,7 @@ export function DesignStudio({
         });
         savedDesignId = created.id;
         setDesignId(created.id);
+        setDesignProductId(productId);
       }
 
       const imageObjects = canvas.getObjects().filter((object: any) => object.assetPendingId);
@@ -889,31 +1105,29 @@ export function DesignStudio({
         }
         const file = pendingFilesRef.current.get(pendingId);
         if (!file) throw new Error("An image needs to be selected again before saving.");
-        const uploaded = await uploadFile<UploadedAsset[]>(
+        const uploaded = await uploadFile<UploadedAsset>(
           "/uploads/images",
           file,
           undefined,
           { designId: savedDesignId }
         );
-        const asset = uploaded[0];
-        if (!asset?.id) throw new Error("The image upload did not return an asset ID.");
-        object.set({ assetUploadId: asset.id, assetPendingId: undefined });
+        if (!uploaded.id) throw new Error("The image upload did not return an asset ID.");
+        object.set({ assetUploadId: uploaded.id, assetPendingId: undefined });
         pendingFilesRef.current.delete(pendingId);
-        uploadedPending.set(pendingId, asset.id);
-        assetIds.add(asset.id);
+        uploadedPending.set(pendingId, uploaded.id);
+        assetIds.add(uploaded.id);
       }
 
       const previewBlob = await fetch(
         canvas.toDataURL({ format: "png", multiplier: 0.5 })
       ).then((response) => response.blob());
       const previewFile = new File([previewBlob], "design-preview.png", { type: "image/png" });
-      const previewUploads = await uploadFile<UploadedAsset[]>(
+      const preview = await uploadFile<UploadedAsset>(
         "/uploads/images",
         previewFile,
         undefined,
         { designId: savedDesignId }
       );
-      const preview = previewUploads[0];
       if (!preview?.id || !preview.downloadUrl) {
         throw new Error("The design preview could not be saved.");
       }
@@ -928,6 +1142,7 @@ export function DesignStudio({
           thumbnailUrl: preview.downloadUrl,
         },
       });
+      setDesignProductId(updated.productId ?? productId);
       setToast("Design saved to your account.");
       return updated;
     } catch (error) {
@@ -953,26 +1168,120 @@ export function DesignStudio({
   };
 
   const addToCart = async () => {
+    if (!product) {
+      setToast("Choose an active product before adding this design to your cart.");
+      return;
+    }
+    if (!defaultPrice) {
+      setToast(priceError ?? "Please wait for the product price to load.");
+      return;
+    }
     const saved = await saveDesign();
     if (!saved) return;
     addItem({
+      productId: defaultPrice.productId,
       productSlug: product.slug,
       productName: product.name,
       from: product.from,
       to: product.to,
       icon: product.icon,
       size: sizeLabel,
-      stock: product.stocks[0].label,
-      finish: product.finishes[0].label,
-      turnaround: product.turnaround[0].label,
+      stock: product.stocks[0]?.label ?? "",
+      finish: product.finishes[0]?.label ?? "",
+      turnaround: product.turnaround[0]?.label ?? "",
       quantity: product.minQty,
       unitPrice: defaultPrice.unitPrice,
       total: defaultPrice.total,
+      configuration: {
+        size: sizeLabel,
+        ...(product.stocks[0]?.label
+          ? { material: product.stocks[0].label, stock: product.stocks[0].label }
+          : {}),
+        ...(product.finishes[0]?.label ? { finish: product.finishes[0].label } : {}),
+        ...(product.turnaround[0]?.label
+          ? { turnaround: product.turnaround[0].label }
+          : {}),
+      },
       artwork: `${(designName.trim() || "design").replace(/\s+/g, "-").toLowerCase()}.png`,
       designId: saved.id,
     });
     setToast(`${product.name} added to cart`);
   };
+
+  const saveTemplate = async () => {
+    if (user?.role !== "admin" || !templateMode) {
+      setToast("Only an administrator can save reusable templates.");
+      return;
+    }
+    const canvas = fabricRef.current;
+    if (!canvas) return;
+    if (canvas.getObjects().some((object: any) => object.type === "image")) {
+      setToast("Remove image uploads before saving. Customers can add their own images to the template.");
+      return;
+    }
+    const productId = product?.id ?? designProductId;
+    if (!productId) {
+      setToast("Choose an active product before saving this template.");
+      return;
+    }
+
+    setSavingTemplate(true);
+    try {
+      const payload = {
+        name: designName.trim() || "Untitled template",
+        canvasJson: serializeCanvas(canvas),
+        canvasWidth: metrics.canvasWidth,
+        canvasHeight: metrics.canvasHeight,
+        printableArea: {
+          widthMm: metrics.widthMm,
+          heightMm: metrics.heightMm,
+          bleedMm: metrics.bleedMm,
+          safeMarginMm: metrics.safeMarginMm,
+          sizeLabel,
+          trimShape: metrics.trimShape,
+          pixelsPerMm: metrics.pixelsPerMm,
+          dpi: 300,
+          unit: "mm",
+          approximate: metrics.approximate,
+        },
+        ...(!initialTemplateId ? { productId } : {}),
+      };
+      await apiRequest<AdminDesignTemplate>(
+        initialTemplateId
+          ? `/admin/templates/${initialTemplateId}`
+          : "/admin/templates",
+        {
+          method: initialTemplateId ? "PATCH" : "POST",
+          body: payload,
+        }
+      );
+      router.push("/admin/templates");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not save this template.");
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const selectTemplate = async (template: DesignTemplateSummary) => {
+    if (!product || user?.role !== "customer") return;
+    setSelectingTemplateId(template.id);
+    try {
+      const newDesign = await createDesignFromTemplate<DesignRecord>(
+        (path, options) => apiRequest<DesignRecord>(path, options),
+        template.id,
+        template.name
+      );
+      router.push(`/design-studio?designId=${encodeURIComponent(newDesign.id)}`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not create a design from this template.");
+    } finally {
+      setSelectingTemplateId(null);
+    }
+  };
+
+  const canSave = Boolean(product || (designId && designProductId));
+  const isTemplateAdmin = templateMode && user?.role === "admin";
 
   return (
     <div className="space-y-4">
@@ -995,16 +1304,34 @@ export function DesignStudio({
           </label>
           <select
             id="studio-product"
-            value={slug}
+            value={product?.slug ?? ""}
+            disabled={
+              productsLoading ||
+              availableProducts.length === 0 ||
+              Boolean(initialTemplateId)
+            }
             onChange={(event) => {
-              const nextProduct = products.find((item) => item.slug === event.target.value);
+              const nextProduct = availableProducts.find(
+                (item) => item.slug === event.target.value
+              );
               if (!nextProduct) return;
               setSlug(nextProduct.slug);
-              setSizeLabel(nextProduct.sizes[0].label);
+              setSizeLabelState(nextProduct.sizes[0]?.label ?? "");
+              setDesignProductId(nextProduct.id);
+              setDesignProductName(nextProduct.name);
+              setSavedDesignMetrics(null);
+              setSavedDesignSizeLabel("");
             }}
             className="h-9 max-w-[220px] rounded-lg border-0 bg-slate-50 px-3 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
           >
-            {products.map((item) => (
+            <option value="" disabled>
+              {productsLoading
+                ? "Loading products…"
+                : product
+                  ? "Select a product"
+                  : "Choose an active product"}
+            </option>
+            {availableProducts.map((item) => (
               <option key={item.slug} value={item.slug}>
                 {item.name}
               </option>
@@ -1012,23 +1339,36 @@ export function DesignStudio({
           </select>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <label className="text-xs font-medium text-slate-500" htmlFor="studio-size">
-            Size
-          </label>
-          <select
-            id="studio-size"
-            value={sizeLabel}
-            onChange={(event) => setSizeLabel(event.target.value)}
-            className="h-9 max-w-48 rounded-lg border-0 bg-slate-50 px-3 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
-          >
-            {product.sizes.map((option) => (
-              <option key={option.label} value={option.label}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        {product ? (
+          <div className="flex shrink-0 items-center gap-2">
+            <label className="text-xs font-medium text-slate-500" htmlFor="studio-size">
+              Size
+            </label>
+            <select
+              id="studio-size"
+              value={sizeLabel}
+              onChange={(event) => {
+                setSizeLabelState(event.target.value);
+                setSavedDesignMetrics(null);
+                setSavedDesignSizeLabel("");
+              }}
+              className="h-9 max-w-48 rounded-lg border-0 bg-slate-50 px-3 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
+            >
+              {sizeLabel && !product.sizes.some((option) => option.label === sizeLabel) ? (
+                <option value={sizeLabel} disabled>
+                  {sizeLabel} (saved option)
+                </option>
+              ) : null}
+              {product.sizes.map((option) => (
+                <option key={option.label} value={option.label}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : designId && savedDesignSizeLabel ? (
+          <p className="text-xs text-slate-500">Saved size: {savedDesignSizeLabel}</p>
+        ) : null}
 
         {!user && authReady ? (
           <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs">
@@ -1044,6 +1384,17 @@ export function DesignStudio({
         ) : null}
 
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5 lg:ml-auto">
+          {user?.role === "customer" && product && !templateMode ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="whitespace-nowrap"
+              onClick={() => setTemplatesOpen((open) => !open)}
+            >
+              <LayoutTemplate className="h-4 w-4" />
+              {templatesOpen ? "Hide templates" : "Browse templates"}
+            </Button>
+          ) : null}
           <button
             type="button"
             onClick={undo}
@@ -1062,17 +1413,121 @@ export function DesignStudio({
           >
             <Redo2 className="h-4 w-4" />
           </button>
-          <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={() => void saveDesign()} disabled={saving || loadingDesign}>
-            <Save className="h-4 w-4" /> {saving ? "Saving…" : "Save"}
-          </Button>
+          {isTemplateAdmin ? (
+            <Button
+              size="sm"
+              className="whitespace-nowrap"
+              onClick={() => void saveTemplate()}
+              disabled={savingTemplate || loadingDesign || !product}
+            >
+              <Save className="h-4 w-4" /> {savingTemplate ? "Saving…" : "Save template"}
+            </Button>
+          ) : !templateMode ? (
+            <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={() => void saveDesign()} disabled={saving || loadingDesign || !canSave}>
+              <Save className="h-4 w-4" /> {saving ? "Saving…" : "Save"}
+            </Button>
+          ) : null}
           <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={exportPng} disabled={!ready}>
             <Download className="h-4 w-4" /> Export preview
           </Button>
-          <Button size="sm" className="whitespace-nowrap" onClick={() => void addToCart()} disabled={saving || loadingDesign}>
-            <ShoppingBag className="h-4 w-4" /> Add to cart
-          </Button>
+          {!templateMode ? (
+            <Button size="sm" className="whitespace-nowrap" onClick={() => void addToCart()} disabled={saving || loadingDesign || !product || !defaultPrice}>
+              <ShoppingBag className="h-4 w-4" /> Add to cart
+            </Button>
+          ) : null}
         </div>
       </div>
+
+      {templateMode && user?.role === "admin" ? (
+        <p role="status" className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900">
+          Template artwork is product-specific. Add text and shapes here; private image uploads are not shared across customer accounts.
+        </p>
+      ) : null}
+      {templateMode && user && user.role !== "admin" ? (
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          Reusable templates can only be created or edited by an administrator.
+        </p>
+      ) : null}
+
+      {productsLoading ? (
+        <p role="status" className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+          <LoaderCircle className="h-4 w-4 animate-spin" /> Loading active products…
+        </p>
+      ) : null}
+      {productsError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>Could not load active products: {productsError}</span>
+          <Button variant="outline" size="sm" onClick={() => setProductReloadKey((value) => value + 1)}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      {!productsLoading && !productsError && availableProducts.length === 0 ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          No active products are currently available for new designs.
+        </p>
+      ) : null}
+      {!productsLoading && !productsError && initialSlug && !product ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          This product is unavailable for new designs. Choose an active product to continue.
+        </p>
+      ) : null}
+      {!productsLoading && designId && designProductId && !product ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {productsError
+            ? `Could not verify whether ${designProductName || "this design’s original product"} is active. The saved design remains editable, but it cannot be added to a new order until an active product is available.`
+            : `${designProductName || "This design’s original product"} is no longer active. The saved design remains editable, but it cannot be added to a new order unless you select an active product.`}
+        </p>
+      ) : null}
+
+      {templatesOpen && user?.role === "customer" && product ? (
+        <section aria-label="Available design templates" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Templates for {product.name}</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Starting from a template creates a separate saved design; your current design is unchanged.
+              </p>
+            </div>
+          </div>
+          {templatesLoading ? (
+            <p role="status" className="flex items-center gap-2 text-sm text-slate-600">
+              <LoaderCircle className="h-4 w-4 animate-spin" /> Loading published templates…
+            </p>
+          ) : null}
+          {templatesError ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+              <span>Could not load templates: {templatesError}</span>
+              <Button variant="outline" size="sm" onClick={() => setTemplateReloadKey((value) => value + 1)}>
+                Retry
+              </Button>
+            </div>
+          ) : null}
+          {!templatesLoading && !templatesError && availableTemplates.length === 0 ? (
+            <p role="status" className="text-sm text-slate-500">No published templates are available for this product.</p>
+          ) : null}
+          {availableTemplates.length ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {availableTemplates.map((template) => (
+                <article key={template.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900">{template.name}</p>
+                    <p className="truncate text-xs text-slate-500">{template.productName}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void selectTemplate(template)}
+                    disabled={Boolean(selectingTemplateId)}
+                  >
+                    {selectingTemplateId === template.id ? "Creating…" : "Use template"}
+                  </Button>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[68px_1fr_280px]">
         <div className="flex flex-row gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-sm xl:flex-col xl:overflow-visible">
@@ -1081,7 +1536,12 @@ export function DesignStudio({
           <ToolButton label="Rectangle" icon={Square} onClick={() => addShape("rect")} />
           <ToolButton label="Circle" icon={Circle} onClick={() => addShape("circle")} />
           <ToolButton label="Line" icon={Minus} onClick={() => addShape("line")} />
-          <ToolButton label="Image" icon={ImagePlus} onClick={() => fileInput.current?.click()} />
+          <ToolButton
+            label="Image"
+            icon={ImagePlus}
+            onClick={() => fileInput.current?.click()}
+            disabled={templateMode}
+          />
           <div className="mx-1 hidden h-px bg-slate-200 xl:my-1 xl:block" />
           <ToolButton
             label="Duplicate"
@@ -1352,18 +1812,30 @@ export function DesignStudio({
             <p className="flex items-center gap-1.5 text-xs font-semibold text-brand-800">
               <Palette className="h-3.5 w-3.5" /> Print summary
             </p>
-            <p className="mt-1 text-xs text-slate-600">
-              {product.minQty} {product.unit}s · {sizeLabel}
-            </p>
-            <p className="mt-1 text-lg font-black text-slate-900">
-              {formatCurrency(defaultPrice.total)}
-            </p>
-            <Link
-              href={`/products/${product.slug}/configure`}
-              className="mt-1 inline-block text-xs font-semibold text-brand-700 hover:underline"
-            >
-              Change options &amp; quantity →
-            </Link>
+            {product ? (
+              <>
+                <p className="mt-1 text-xs text-slate-600">
+                  {product.minQty} {product.unit}s · {sizeLabel}
+                </p>
+                <p className="mt-1 text-lg font-black text-slate-900">
+                  {defaultPrice
+                    ? formatCurrency(defaultPrice.total)
+                    : priceError ?? "Calculating price…"}
+                </p>
+                <Link
+                  href={`/products/${product.slug}/configure`}
+                  className="mt-1 inline-block text-xs font-semibold text-brand-700 hover:underline"
+                >
+                  Change options &amp; quantity →
+                </Link>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-slate-600">
+                {designId && designProductId
+                  ? `Saved product: ${designProductName ?? "unavailable"} · ${priceError ?? "No quote available"}`
+                  : productsError ?? "Choose an active product to see its backend quote."}
+              </p>
+            )}
           </div>
         </div>
       </div>

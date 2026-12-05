@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -9,24 +8,29 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
-  Tag,
   Trash2,
-  Truck,
 } from "lucide-react";
 import { ProductIcon } from "@/components/ui/product-icon";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { useCart } from "@/lib/store/cart-context";
+import { useCartPricing } from "@/lib/store/use-cart-pricing";
+import type { PriceQuote } from "@/lib/pricing";
 import { formatCurrency } from "@/lib/utils";
 
 export function CartView() {
-  const { items, subtotal, updateQuantity, removeItem } = useCart();
-  const [promo, setPromo] = useState("");
-  const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
-  const [promoError, setPromoError] = useState<string | null>(null);
-
-  const discount = appliedPromo ? Math.round(subtotal * 0.2 * 100) / 100 : 0;
-  const shipping = items.length === 0 ? 0 : subtotal - discount >= 75 ? 0 : 6.95;
-  const total = Math.round((subtotal - discount + shipping) * 100) / 100;
+  const { items, updateQuantity, removeItem } = useCart();
+  const { quotes, errors, complete } = useCartPricing(items);
+  const quoteValues = items.reduce<PriceQuote[]>((result, item) => {
+    const quote = quotes[item.id];
+    if (quote) result.push(quote);
+    return result;
+  }, []);
+  const subtotal = quoteValues.reduce((sum, quote) => sum + quote.subtotal, 0);
+  const discount = quoteValues.reduce((sum, quote) => sum + quote.discount, 0);
+  const gst = quoteValues.reduce((sum, quote) => sum + quote.gst, 0);
+  const total = quoteValues.reduce((sum, quote) => sum + quote.total, 0);
+  const taxType = quoteValues[0]?.taxType ?? "GST";
+  const pricingError = Object.values(errors)[0];
 
   if (items.length === 0) {
     return (
@@ -92,10 +96,16 @@ export function CartView() {
                 </div>
                 <div className="text-right">
                   <p className="text-base font-bold text-slate-900">
-                    {formatCurrency(item.total)}
+                    {quotes[item.id]
+                      ? formatCurrency(quotes[item.id].total)
+                      : pricingError
+                        ? "Unavailable"
+                        : "Calculating…"}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    {formatCurrency(item.unitPrice)} / unit
+                    {quotes[item.id]
+                      ? `${formatCurrency(quotes[item.id].unitPrice)} / unit`
+                      : errors[item.id] || "Updating price"}
                   </p>
                 </div>
               </div>
@@ -146,68 +156,25 @@ export function CartView() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
           <h2 className="text-base font-bold text-slate-900">Order summary</h2>
 
-          <div className="mt-4">
-            {appliedPromo ? (
-              <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                <span className="flex items-center gap-1.5 font-semibold">
-                  <Tag className="h-4 w-4" /> {appliedPromo}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setAppliedPromo(null)}
-                  className="text-xs font-medium underline"
-                >
-                  Remove
-                </button>
-              </div>
-            ) : (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (promo.trim().toUpperCase() === "HERO20") {
-                    setAppliedPromo("HERO20");
-                    setPromoError(null);
-                    setPromo("");
-                  } else {
-                    setPromoError("That code isn't valid. Try HERO20.");
-                  }
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  value={promo}
-                  onChange={(event) => {
-                    setPromo(event.target.value);
-                    setPromoError(null);
-                  }}
-                  placeholder="Promo code"
-                  className="h-10 min-w-0 flex-1 rounded-xl border-0 bg-slate-50 px-3 text-sm ring-1 ring-inset ring-slate-200 focus:ring-2 focus:ring-brand-500"
-                />
-                <Button type="submit" variant="outline" size="sm" className="h-10">
-                  Apply
-                </Button>
-              </form>
-            )}
-            {promoError ? (
-              <p className="mt-1.5 text-xs text-rose-600">{promoError}</p>
-            ) : null}
-          </div>
-
           <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 text-sm">
             <div className="flex justify-between">
               <span className="text-slate-500">Subtotal</span>
-              <span className="font-semibold text-slate-800">{formatCurrency(subtotal)}</span>
+              <span className="font-semibold text-slate-800">
+                {complete ? formatCurrency(subtotal) : "Calculating…"}
+              </span>
             </div>
             {discount > 0 ? (
               <div className="flex justify-between text-emerald-600">
-                <span>Discount (20%)</span>
+                <span>Quantity discount</span>
                 <span className="font-semibold">−{formatCurrency(discount)}</span>
               </div>
             ) : null}
             <div className="flex justify-between">
-              <span className="text-slate-500">Shipping</span>
+              <span className="text-slate-500">
+                {taxType} ({((quoteValues[0]?.gstRate ?? 0) * 100).toFixed(0)}%)
+              </span>
               <span className="font-semibold text-slate-800">
-                {shipping === 0 ? "Free" : formatCurrency(shipping)}
+                {complete ? formatCurrency(gst) : "Calculating…"}
               </span>
             </div>
           </div>
@@ -215,23 +182,31 @@ export function CartView() {
           <div className="mt-4 flex items-end justify-between rounded-xl bg-slate-50 px-4 py-3">
             <span className="text-sm font-semibold text-slate-700">Total</span>
             <span className="text-2xl font-black text-slate-900">
-              {formatCurrency(total)}
+              {complete ? formatCurrency(total) : "—"}
             </span>
           </div>
 
-          <Link
-            href="/checkout"
-            className={buttonClasses({ size: "lg", className: "mt-4 w-full" })}
-          >
-            Checkout <ArrowRight className="h-4 w-4" />
-          </Link>
+          {pricingError ? (
+            <p role="alert" className="mt-3 text-xs font-medium text-rose-700">
+              {pricingError}
+            </p>
+          ) : null}
+          {complete ? (
+            <Link
+              href="/checkout"
+              className={buttonClasses({ size: "lg", className: "mt-4 w-full" })}
+            >
+              Checkout <ArrowRight className="h-4 w-4" />
+            </Link>
+          ) : (
+            <Button size="lg" className="mt-4 w-full" disabled>
+              {pricingError ? "Review unavailable items" : "Calculating prices…"}
+            </Button>
+          )}
 
           <div className="mt-4 space-y-2 text-xs text-slate-500">
             <p className="flex items-center gap-2">
-              <Truck className="h-4 w-4 text-brand-600" /> Free delivery over $75
-            </p>
-            <p className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-brand-600" /> Secure checkout · proof before print
+              <ShieldCheck className="h-4 w-4 text-brand-600" /> Prices and GST are revalidated when placing your COD order.
             </p>
           </div>
         </div>
