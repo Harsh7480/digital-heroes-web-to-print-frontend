@@ -14,11 +14,11 @@ import { getSafeRedirectPath } from "@/lib/utils";
 
 const schema = z
   .object({
-    name: z.string().min(2, "Enter your full name"),
-    email: z.string().email("Enter a valid email address"),
+    name: z.string().trim().min(2, "Enter your full name").max(120),
+    email: z.string().trim().toLowerCase().email("Enter a valid email address"),
     phone: z.string().trim().min(7, "Enter a valid phone number").max(40),
-    company: z.string().optional(),
-    password: z.string().min(8, "Password must be at least 8 characters"),
+    company: z.string().trim().max(160).optional(),
+    password: z.string().min(8, "Password must be at least 8 characters").max(72),
     confirmPassword: z.string(),
     acceptTerms: z.boolean().refine((value) => value, {
       message: "Please accept the terms to continue",
@@ -49,7 +49,7 @@ export function RegisterForm() {
       company: "",
       password: "",
       confirmPassword: "",
-      acceptTerms: true,
+      acceptTerms: false,
     },
   });
 

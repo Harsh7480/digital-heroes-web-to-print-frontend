@@ -1,63 +1,15 @@
 import type {
   Address,
-  Category,
   CsvJob,
   Design,
-  GalleryItem,
   Invoice,
   Notification,
   Order,
-  Product,
-  ProductOptionGroup,
   ProductionFile,
   ProductionJob,
   Proof,
   Testimonial,
 } from "./types";
-import { productSeed as catalogueSeed } from "./catalogue-seed";
-
-export const categories: Category[] = [
-  "Labels & Stickers",
-  "Race & Event Numbers",
-  "MTB Boards",
-  "Stamps",
-  "Trophies",
-  "Laser-Cut Work",
-];
-
-export const sampleImages = [
-  "/images/img1.png",
-  "/images/img2.png",
-  "/images/img3.png",
-  "/images/img4.png",
-];
-
-const productSeed: Product[] = catalogueSeed;
-
-export const products: Product[] = productSeed.map((product, index) => ({
-  ...product,
-  image: sampleImages[index % sampleImages.length],
-}));
-
-const gallerySeed: GalleryItem[] = [
-  { id: "g-01", title: "Aurora Coffee Rebrand", category: "Business Cards", author: "Studio Nova", likes: 342, from: "#f97316", to: "#db2777", tags: ["warm", "minimal"] },
-  { id: "g-02", title: "Summit Festival Flyer", category: "Flyers", author: "Peak Creative", likes: 218, from: "#0ea5e9", to: "#4f46e5", tags: ["bold", "event"] },
-  { id: "g-03", title: "Botanic Brochure", category: "Brochures", author: "Fern & Co", likes: 176, from: "#059669", to: "#0d9488", tags: ["organic", "editorial"] },
-  { id: "g-04", title: "Neon Nights Poster", category: "Posters", author: "After Hours", likes: 401, from: "#e11d48", to: "#7c3aed", tags: ["neon", "music"] },
-  { id: "g-05", title: "Coastal Grand Opening", category: "Banners", author: "Bluewave", likes: 132, from: "#0d9488", to: "#0369a1", tags: ["outdoor", "retail"] },
-  { id: "g-06", title: "Citrus Jam Labels", category: "Stickers", author: "Marmalade", likes: 289, from: "#f59e0b", to: "#ea580c", tags: ["playful", "packaging"] },
-  { id: "g-07", title: "Trailhead Team Tees", category: "Apparel", author: "Wildworks", likes: 355, from: "#0f766e", to: "#134e4a", tags: ["outdoor", "team"] },
-  { id: "g-08", title: "Morning Ritual Mug", category: "Mugs", author: "Clay Studio", likes: 164, from: "#0891b2", to: "#0e7490", tags: ["gift", "simple"] },
-  { id: "g-09", title: "Parcel Joy Unboxing", category: "Packaging", author: "Happy Post", likes: 240, from: "#b45309", to: "#d97706", tags: ["unboxing", "brand"] },
-  { id: "g-10", title: "Letterpress Identity", category: "Stationery", author: "Ink & Iron", likes: 198, from: "#475569", to: "#1e293b", tags: ["classic", "luxury"] },
-  { id: "g-11", title: "Gallery Wayfinding", category: "Signage", author: "Form Studio", likes: 121, from: "#1d4ed8", to: "#1e40af", tags: ["clean", "wayfinding"] },
-  { id: "g-12", title: "Studio Hoodie Drop", category: "Apparel", author: "Northline", likes: 312, from: "#4338ca", to: "#6d28d9", tags: ["streetwear", "merch"] },
-];
-
-export const galleryItems: GalleryItem[] = gallerySeed.map((item, index) => ({
-  ...item,
-  image: sampleImages[index % sampleImages.length],
-}));
 
 export const testimonials: Testimonial[] = [
   { id: "t-01", name: "Amara Okafor", role: "Founder, Aurora Coffee", quote: "The design studio made it ridiculously easy to get our cards print-ready. They arrived in three days and looked incredible.", rating: 5, from: "#f97316", to: "#db2777" },
@@ -187,18 +139,6 @@ export const notifications: Notification[] = [
   { id: "n-03", title: "20% off your next apparel order", body: "Use code TEAM20 before the end of the month.", time: "3d ago", read: true },
 ];
 
-export function getProduct(slug: string): Product | undefined {
-  return products.find((p) => p.slug === slug);
-}
-
-export function getFeaturedProducts(): Product[] {
-  return products.filter((p) => p.featured);
-}
-
-export function getTrendingProducts(): Product[] {
-  return products.filter((p) => p.trending);
-}
-
 export const proofs: Proof[] = [
   { id: "PR-2201", orderId: "DH-10482", customer: "Amara Okafor", design: "Aurora Cards - Front", product: "Premium Business Cards", submitted: "2026-11-29", due: "2026-12-01", version: 2, status: "Awaiting Approval", fileName: "aurora-cards-v2.pdf", from: "#f97316", to: "#db2777" },
   { id: "PR-2200", orderId: "DH-10481", customer: "Daniel Reyes", design: "Northline Hoodie Logo", product: "Branded Heavyweight Hoodies", submitted: "2026-11-27", due: "2026-11-30", version: 1, status: "Changes Requested", fileName: "northline-hoodie-v1.pdf", from: "#4338ca", to: "#6d28d9" },
@@ -226,24 +166,6 @@ export const productionJobs: ProductionJob[] = [
   { id: "JOB-8796", orderId: "DH-10472", product: "Premium Cotton T-Shirts", customer: "Noah Bennett", quantity: 120, stage: "Completed", progress: 100, priority: "Normal", assignee: "Garment", due: "2026-11-20" },
   { id: "JOB-8795", orderId: "DH-10468", product: "Rigid Foamex Signage", customer: "Emma Clarke", quantity: 6, stage: "Order", progress: 8, priority: "Normal", assignee: "Signage", due: "2026-12-06" },
   { id: "JOB-8794", orderId: "DH-10490", product: "Ceramic Photo Mugs", customer: "Oliver Grant", quantity: 36, stage: "Quote", progress: 3, priority: "Low", assignee: "Unassigned", due: "2026-12-08" },
-];
-
-export const productOptionGroups: ProductOptionGroup[] = [
-  { id: "OG-01", name: "Size", type: "Size", appliesTo: "All products", required: true, values: ["Small", "Standard", "Large"] },
-  { id: "OG-02", name: "Material", type: "Material", appliesTo: "Labels, race numbers, trophies and acrylic", required: true, values: ["Paper", "Vinyl", "Acrylic", "Metal"] },
-  { id: "OG-03", name: "Finish", type: "Finish", appliesTo: "Labels, stickers, boards and laser-cut work", required: false, values: ["Matte", "Gloss", "Polished edge"] },
-  { id: "OG-04", name: "Shape", type: "Shape", appliesTo: "Custom Labels", required: true, values: ["Rectangle", "Circle", "Custom shape"] },
-  { id: "OG-05", name: "Adhesive", type: "Adhesive", appliesTo: "Custom Labels", required: true, values: ["Permanent", "Removable"] },
-  { id: "OG-06", name: "Ink colour", type: "Ink colour", appliesTo: "Self-Inking Stamps", required: true, values: ["Black", "Blue", "Red", "Green"] },
-  { id: "OG-07", name: "Numbering", type: "Numbering", appliesTo: "Running Bib Numbers", required: true, values: ["No numbering", "Sequential numbering", "Personalized numbers"] },
-  { id: "OG-08", name: "Mounting", type: "Mounting", appliesTo: "Cycling Race Numbers", required: true, values: ["No holes", "2 mounting holes", "4 mounting holes"] },
-  { id: "OG-09", name: "Handle type", type: "Handle type", appliesTo: "Rubber Stamps", required: true, values: ["Wooden handle", "Plastic handle", "Self-inking base"] },
-  { id: "OG-10", name: "Engraving", type: "Engraving", appliesTo: "Custom Trophies", required: true, values: ["No engraving", "Name engraving", "Custom message"] },
-  { id: "OG-11", name: "Ribbon", type: "Ribbon", appliesTo: "Medals", required: true, values: ["Blue", "Red", "Green", "Custom colour"] },
-  { id: "OG-12", name: "Thickness", type: "Thickness", appliesTo: "Laser-Cut Acrylic and Wood", required: true, values: ["3 mm", "5 mm", "8 mm"] },
-  { id: "OG-13", name: "Wood type", type: "Wood type", appliesTo: "Custom Laser-Cut Wood", required: true, values: ["Birch plywood", "MDF", "Natural wood"] },
-  { id: "OG-14", name: "Design", type: "Design", appliesTo: "Custom MTB Number Boards", required: true, values: ["Customer artwork", "Event template"] },
-  { id: "OG-15", name: "Turnaround", type: "Turnaround", appliesTo: "All products", required: true, values: ["Standard (5 days)", "Express (3 days)"] },
 ];
 
 export const productionFiles: ProductionFile[] = [

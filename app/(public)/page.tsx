@@ -21,21 +21,14 @@ import {
   Upload,
   Zap,
 } from "lucide-react";
-import { ProductCard } from "@/components/public/product-card";
-import { ProductIcon } from "@/components/ui/product-icon";
+import { CatalogueHighlights } from "@/components/public/catalogue-highlights";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Eyebrow, SectionHeading } from "@/components/ui/section";
 import { Reveal } from "@/components/ui/reveal";
 import { Rating } from "@/components/ui/rating";
-import { categoryMeta } from "@/lib/category-meta";
-import {
-  faqs,
-  getFeaturedProducts,
-  getTrendingProducts,
-  testimonials,
-} from "@/lib/data";
+import { faqs, testimonials } from "@/lib/data";
 
 const brands = [
   "Aurora Coffee",
@@ -112,9 +105,6 @@ const stats = [
 ];
 
 export default function HomePage() {
-  const featured = getFeaturedProducts().slice(0, 4);
-  const trending = getTrendingProducts().slice(0, 4);
-
   return (
     <>
       {/* Hero */}
@@ -131,8 +121,8 @@ export default function HomePage() {
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-600">
               Design, customise and order premium print from one beautifully
-              simple platform. From business cards to full production runs —
-              proofed, printed and delivered fast.
+              simple platform. From labels and stickers to race numbers and
+              laser-cut work — configured and priced for your requirements.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Link href="/design-studio" className={buttonClasses({ size: "lg" })}>
@@ -202,71 +192,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Categories */}
-      <section className="container-page py-16 lg:py-20">
-        <SectionHeading
-          title="Everything your brand needs, in print"
-          description="Eleven product divisions, one production platform. Pick a category to start customising with live pricing."
-          action={
-            <Link
-              href="/products"
-              className={buttonClasses({ variant: "outline", size: "sm" })}
-            >
-              All products <ArrowRight className="h-4 w-4" />
-            </Link>
-          }
-        />
-        <div className="mt-9 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          {categoryMeta.map((category, index) => (
-            <Reveal key={category.name} delay={index * 0.03}>
-              <Link
-                href={`/products?category=${encodeURIComponent(category.name)}`}
-                className="group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-1 hover:border-brand-200 hover:shadow-soft"
-              >
-                <span
-                  className="grid h-11 w-11 place-items-center rounded-xl text-white shadow-sm"
-                  style={{
-                    backgroundImage: `linear-gradient(135deg, ${category.from}, ${category.to})`,
-                  }}
-                >
-                  <ProductIcon name={category.icon} className="h-5 w-5" />
-                </span>
-                <span className="mt-3 text-sm font-bold text-slate-900 group-hover:text-brand-700">
-                  {category.name}
-                </span>
-                <span className="mt-0.5 text-xs leading-snug text-slate-500">
-                  {category.blurb}
-                </span>
-              </Link>
-            </Reveal>
-          ))}
-        </div>
-      </section>
-
-      {/* Featured products */}
-      <section className="border-y border-slate-200 bg-white py-16 lg:py-20">
-        <div className="container-page">
-          <SectionHeading
-            title="Bestsellers, ready to customise"
-            description="The products our customers reorder again and again — with full design control and volume pricing."
-            action={
-              <Link
-                href="/products"
-                className={buttonClasses({ variant: "outline", size: "sm" })}
-              >
-                View catalogue <ArrowRight className="h-4 w-4" />
-              </Link>
-            }
-          />
-          <div className="mt-9 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {featured.map((product, index) => (
-              <Reveal key={product.id} delay={index * 0.05}>
-                <ProductCard product={product} />
-              </Reveal>
-            ))}
-          </div>
-        </div>
-      </section>
+      <CatalogueHighlights />
 
       {/* How it works */}
       <section id="how-it-works" className="container-page py-16 lg:py-24">
@@ -402,29 +328,6 @@ export default function HomePage() {
               </div>
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* Trending */}
-      <section className="container-page py-16 lg:py-20">
-        <SectionHeading
-          title="Fresh picks from the print floor"
-          description="Popular right now across small businesses, studios and event teams."
-          action={
-            <Link
-              href="/products"
-              className={buttonClasses({ variant: "outline", size: "sm" })}
-            >
-              See all <ArrowRight className="h-4 w-4" />
-            </Link>
-          }
-        />
-        <div className="mt-9 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {trending.map((product, index) => (
-            <Reveal key={product.id} delay={index * 0.05}>
-              <ProductCard product={product} />
-            </Reveal>
-          ))}
         </div>
       </section>
 

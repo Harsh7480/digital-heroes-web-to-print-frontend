@@ -6,7 +6,7 @@ import { Eyebrow } from "@/components/ui/section";
 export const metadata: Metadata = {
   title: "Product Catalogue",
   description:
-    "Browse business cards, flyers, brochures, banners, apparel, packaging and more — all fully customisable with live pricing.",
+    "Browse active labels and stickers, race and event numbers, MTB boards, stamps, trophies and laser-cut products.",
 };
 
 export default async function ProductsPage({
@@ -36,7 +36,10 @@ export default async function ProductsPage({
       </section>
 
       <section className="container-page py-10 lg:py-14">
-        <CatalogueBrowser initialCategory={params.category} />
+        <CatalogueBrowser
+          key={params.category ?? "all"}
+          initialCategory={params.category}
+        />
       </section>
     </div>
   );

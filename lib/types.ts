@@ -1,15 +1,4 @@
 export type Category =
-  | "Business Cards"
-  | "Flyers"
-  | "Brochures"
-  | "Posters"
-  | "Banners"
-  | "Stickers"
-  | "Apparel"
-  | "Mugs"
-  | "Packaging"
-  | "Stationery"
-  | "Signage"
   | "Labels & Stickers"
   | "Race & Event Numbers"
   | "MTB Boards"
@@ -163,18 +152,6 @@ export interface Address {
   isDefault: boolean;
 }
 
-export interface GalleryItem {
-  id: string;
-  title: string;
-  category: Category;
-  author: string;
-  likes: number;
-  from: string;
-  to: string;
-  image?: string;
-  tags: string[];
-}
-
 export interface User {
   id: string;
   name: string;
@@ -265,31 +242,6 @@ export interface PricingRule {
   description: string | null;
   priority: number;
   active: boolean;
-}
-
-export interface ProductOptionGroup {
-  id: string;
-  name: string;
-  type:
-    | "Size"
-    | "Material"
-    | "Finish"
-    | "Turnaround"
-    | "Orientation"
-    | "Shape"
-    | "Adhesive"
-    | "Ink colour"
-    | "Numbering"
-    | "Mounting"
-    | "Handle type"
-    | "Engraving"
-    | "Ribbon"
-    | "Thickness"
-    | "Wood type"
-    | "Design";
-  appliesTo: string;
-  required: boolean;
-  values: string[];
 }
 
 export interface ProductionFile {

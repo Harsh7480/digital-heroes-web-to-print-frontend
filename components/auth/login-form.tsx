@@ -13,8 +13,8 @@ import { useAuth } from "@/lib/store/auth-context";
 import { getSafeRedirectPath } from "@/lib/utils";
 
 const schema = z.object({
-  email: z.string().email("Enter a valid email address"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+  password: z.string().min(1, "Enter your password"),
 });
 
 type FormValues = z.infer<typeof schema>;

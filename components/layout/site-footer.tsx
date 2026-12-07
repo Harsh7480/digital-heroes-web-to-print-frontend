@@ -16,11 +16,12 @@ const columns = [
   {
     title: "Products",
     links: [
-      { label: "Business Cards", href: "/products?category=Business+Cards" },
-      { label: "Flyers & Brochures", href: "/products?category=Flyers" },
-      { label: "Banners & Signage", href: "/products?category=Banners" },
-      { label: "Apparel & Merch", href: "/products?category=Apparel" },
-      { label: "Packaging", href: "/products?category=Packaging" },
+      { label: "Labels & Stickers", href: "/products?category=Labels%20%26%20Stickers" },
+      { label: "Race & Event Numbers", href: "/products?category=Race%20%26%20Event%20Numbers" },
+      { label: "MTB Boards", href: "/products?category=MTB%20Boards" },
+      { label: "Stamps", href: "/products?category=Stamps" },
+      { label: "Trophies", href: "/products?category=Trophies" },
+      { label: "Laser-Cut Work", href: "/products?category=Laser-Cut%20Work" },
     ],
   },
   {

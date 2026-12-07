@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronRight, ShieldCheck } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Configurator } from "@/components/public/configurator";
 import { findPublicProduct } from "@/lib/product-catalogue";
 import { Eyebrow } from "@/components/ui/section";
@@ -52,10 +52,6 @@ export default async function ConfigurePage({
               Choose your specifications below — pricing updates instantly with
               volume discounts applied automatically.
             </p>
-          </div>
-          <div className="flex items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-xs font-medium text-slate-600 ring-1 ring-slate-200">
-            <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            Free proof &amp; reprint guarantee
           </div>
         </div>
 

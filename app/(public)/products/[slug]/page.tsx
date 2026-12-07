@@ -5,14 +5,8 @@ import {
   ArrowRight,
   Check,
   ChevronRight,
-  Clock,
-  FileCheck2,
   Layers,
-  Package,
   Palette,
-  ShieldCheck,
-  Sparkles,
-  Truck,
 } from "lucide-react";
 import { ProductThumb } from "@/components/public/product-thumb";
 import { ProductCard } from "@/components/public/product-card";
@@ -36,13 +30,6 @@ export async function generateMetadata({
   };
 }
 
-const artworkTips = [
-  "PDF, AI, EPS, PNG or JPG — up to 200MB",
-  "300 DPI at final print size for sharp results",
-  "Include 3mm bleed and keep text inside the safe area",
-  "CMYK colour profile recommended for accurate brand colour",
-];
-
 export default async function ProductDetailsPage({
   params,
 }: {
@@ -63,12 +50,40 @@ export default async function ProductDetailsPage({
     .slice(0, 4);
 
   const specs = [
-    { label: "Sizes available", value: product.sizes.map((s) => s.label).join(" · ") },
-    { label: "Paper / material", value: product.stocks.map((s) => s.label).join(" · ") },
-    { label: "Finishes", value: product.finishes.map((s) => s.label).join(" · ") },
-    { label: "Turnaround", value: product.turnaround.map((t) => t.label).join(" · ") },
-    { label: "Minimum order", value: `${product.minQty} ${product.unit}s` },
-  ];
+    { label: "Sizes available", options: product.sizes },
+    { label: "Materials", options: product.stocks },
+    { label: "Finishes", options: product.finishes },
+    { label: "Turnaround", options: product.turnaround },
+  ]
+    .filter((spec) => spec.options.length > 0)
+    .map((spec) => ({
+      label: spec.label,
+      value: spec.options.map((option) => option.label).join(" · "),
+    }));
+  const standardOptionKeys = new Set([
+    "size",
+    "sizes",
+    "stock",
+    "stocks",
+    "material",
+    "materials",
+    "finish",
+    "finishes",
+    "turnaround",
+  ]);
+  const additionalSpecs = Object.entries(product.configurationOptions ?? {})
+    .filter(
+      ([key, options]) =>
+        options.length > 0 && !standardOptionKeys.has(key.toLowerCase())
+    )
+    .map(([key, options]) => ({
+      label: key
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/[_-]/g, " ")
+        .replace(/^\w/, (letter) => letter.toUpperCase()),
+      value: options.map((option) => option.label).join(" · "),
+    }));
+  const printSpecifications = Object.values(product.printSpecifications ?? {});
 
   return (
     <div className="bg-slate-50">
@@ -106,24 +121,6 @@ export default async function ProductDetailsPage({
                   <Badge tone="accent">{product.badge}</Badge>
                 </span>
               ) : null}
-              <span className="absolute bottom-4 left-4 rounded-xl bg-black/30 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
-                Full-colour print preview
-              </span>
-            </div>
-            <div className="mt-3 grid grid-cols-4 gap-3">
-              {[
-                { icon: Palette, label: "Colour" },
-                { icon: Layers, label: "Stock" },
-                { icon: Package, label: "Finish" },
-                { icon: Sparkles, label: "Custom" },
-              ].map((item) => (
-                <div key={item.label} className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-                  <item.icon className="mx-auto h-4 w-4 text-brand-600" />
-                  <p className="mt-1.5 text-[11px] font-medium text-slate-600">
-                    {item.label}
-                  </p>
-                </div>
-              ))}
             </div>
           </div>
 
@@ -181,19 +178,6 @@ export default async function ProductDetailsPage({
               </Link>
             </div>
 
-            <div className="mt-6 grid grid-cols-3 gap-3">
-              {[
-                { icon: FileCheck2, title: "Free proof", body: "Human checked" },
-                { icon: Truck, title: "Fast dispatch", body: "From 24 hours" },
-                { icon: ShieldCheck, title: "Quality promise", body: "Reprint guarantee" },
-              ].map((item) => (
-                <div key={item.title} className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
-                  <item.icon className="h-4 w-4 text-brand-600" />
-                  <p className="mt-1.5 text-xs font-bold text-slate-900">{item.title}</p>
-                  <p className="text-[11px] text-slate-500">{item.body}</p>
-                </div>
-              ))}
-            </div>
           </div>
         </div>
       </section>
@@ -205,7 +189,11 @@ export default async function ProductDetailsPage({
               <Layers className="h-5 w-5 text-brand-600" /> Specifications
             </h2>
             <dl className="mt-4 divide-y divide-slate-100">
-              {specs.map((spec) => (
+              {[
+                ...specs,
+                ...additionalSpecs,
+                { label: "Minimum order", value: `${product.minQty} ${product.unit}` },
+              ].map((spec) => (
                 <div key={spec.label} className="grid gap-1 py-3 sm:grid-cols-[160px_1fr] sm:gap-4">
                   <dt className="text-sm font-medium text-slate-500">{spec.label}</dt>
                   <dd className="text-sm text-slate-800">{spec.value}</dd>
@@ -216,49 +204,73 @@ export default async function ProductDetailsPage({
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
-              <Palette className="h-5 w-5 text-brand-600" /> Artwork guidelines
+              <Palette className="h-5 w-5 text-brand-600" /> Print specifications
             </h2>
-            <ul className="mt-4 space-y-3">
-              {artworkTips.map((tip) => (
-                <li key={tip} className="flex gap-2.5 text-sm text-slate-600">
-                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  {tip}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-5 flex items-center gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-800 ring-1 ring-inset ring-amber-200">
-              <Clock className="h-4 w-4 shrink-0" />
-              Need it faster? Rush options are available at configuration.
-            </div>
+            {printSpecifications.length ? (
+              <ul className="mt-4 space-y-4">
+                {printSpecifications.map((specification) => (
+                  <li
+                    key={specification.sizeLabel}
+                    className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600"
+                  >
+                    <p className="font-semibold text-slate-900">
+                      {specification.sizeLabel}
+                    </p>
+                    <p className="mt-1">
+                      {specification.widthMm} × {specification.heightMm} mm ·{" "}
+                      {specification.trimShape} trim
+                    </p>
+                    <p className="mt-1">
+                      {specification.bleedMm} mm bleed ·{" "}
+                      {specification.safeMarginMm} mm safe margin
+                    </p>
+                    <p className="mt-1">
+                      {specification.dpi} DPI output · minimum image resolution{" "}
+                      {specification.minImageDpi} DPI
+                    </p>
+                    <p className="mt-1">
+                      {specification.cropMarks ? "Crop marks required" : "No crop marks"}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 text-sm leading-relaxed text-slate-600">
+                Product-specific artwork specifications have not been published.
+                Contact us if you need help preparing a file.
+              </p>
+            )}
           </div>
         </div>
       </section>
 
-      <section className="border-t border-slate-200 bg-white py-12 lg:py-16">
-        <div className="container-page">
-          <div className="flex items-end justify-between gap-4">
-            <div>
-              <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-                You might also like
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Popular products that pair well with {product.name.toLowerCase()}.
-              </p>
+      {related.length ? (
+        <section className="border-t border-slate-200 bg-white py-12 lg:py-16">
+          <div className="container-page">
+            <div className="flex items-end justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+                  More active products
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Other active products in {product.category}.
+                </p>
+              </div>
+              <Link
+                href="/products"
+                className={buttonClasses({ variant: "outline", size: "sm" })}
+              >
+                All products <ArrowRight className="h-4 w-4" />
+              </Link>
             </div>
-            <Link
-              href="/products"
-              className={buttonClasses({ variant: "outline", size: "sm" })}
-            >
-              All products <ArrowRight className="h-4 w-4" />
-            </Link>
+            <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {related.map((item) => (
+                <ProductCard key={item.id} product={item} />
+              ))}
+            </div>
           </div>
-          <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {related.map((item) => (
-              <ProductCard key={item.id} product={item} />
-            ))}
-          </div>
-        </div>
-      </section>
+        </section>
+      ) : null}
     </div>
   );
 }

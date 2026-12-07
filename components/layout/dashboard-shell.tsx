@@ -132,7 +132,11 @@ export function DashboardShell({
   useEffect(() => {
     if (!ready || isAdminLogin) return;
     if (!user) {
-      router.replace(variant === "admin" ? "/admin/login" : "/login");
+      const loginPath =
+        variant === "admin"
+          ? "/admin/login"
+          : `/login?next=${encodeURIComponent(pathname)}`;
+      router.replace(loginPath);
     } else if (variant === "admin" && user.role === "staff" && pathname !== "/admin/production") {
       router.replace("/admin/production");
     } else if (variant === "admin" && user.role !== "admin" && user.role !== "staff") {

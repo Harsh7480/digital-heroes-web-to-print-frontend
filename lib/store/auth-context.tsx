@@ -64,6 +64,7 @@ interface AuthContextValue {
     company?: string;
     phone?: string;
   }) => Promise<User>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -151,6 +152,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return nextUser;
   }, []);
 
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const authResponse = await apiRequest<AuthResponse>("/auth/change-password", {
+      method: "POST",
+      body: { currentPassword, newPassword },
+    });
+    const nextUser = mapUser(authResponse.user);
+    storeAuthSession({ user: nextUser });
+    setUser(nextUser);
+    return nextUser;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await apiRequest<{ revoked: boolean }>("/auth/logout", {
@@ -173,9 +185,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       register,
       updateProfile,
+      changePassword,
       logout,
     }),
-    [user, ready, login, register, updateProfile, logout]
+    [user, ready, login, register, updateProfile, changePassword, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -8,12 +8,12 @@ export const metadata: Metadata = {
     template: "%s · Digital Heroes",
   },
   description:
-    "Design, customize and order premium print products online. Business cards, flyers, banners, apparel and more — shipped fast.",
+    "Design, configure and order labels, race and event numbers, MTB boards, stamps, trophies and laser-cut work.",
   keywords: [
     "web to print",
     "online printing",
-    "business cards",
-    "custom apparel",
+    "labels and stickers",
+    "race event numbers",
     "design studio",
   ],
 };

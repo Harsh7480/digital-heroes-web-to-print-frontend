@@ -13,10 +13,15 @@ import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/store/auth-context";
 
 const profileSchema = z.object({
-  name: z.string().min(2, "Enter your full name"),
-  email: z.string().email("Enter a valid email address"),
-  company: z.string().max(160).optional(),
-  phone: z.string().max(40).optional(),
+  name: z.string().trim().min(2, "Enter your full name").max(120),
+  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+  company: z.string().trim().max(160).optional(),
+  phone: z
+    .string()
+    .trim()
+    .max(40)
+    .refine((value) => value.length === 0 || value.length >= 7, "Enter a valid phone number")
+    .optional(),
 });
 
 const addressSchema = z.object({
@@ -36,7 +41,7 @@ type AddressValues = z.infer<typeof addressSchema>;
 type SavedAddress = AddressValues & { id: string; isDefault: boolean };
 
 export default function ProfilePage() {
-  const { user, updateProfile } = useAuth();
+  const { user, ready, updateProfile } = useAuth();
   const [profileSaved, setProfileSaved] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [addressId, setAddressId] = useState<string | null>(null);
@@ -79,12 +84,36 @@ export default function ProfilePage() {
   });
 
   useEffect(() => {
+    if (!user) return;
+    resetProfile({
+      name: user.name,
+      email: user.email,
+      company: user.company ?? "",
+      phone: user.phone ?? "",
+    });
+  }, [user, resetProfile]);
+
+  useEffect(() => {
+    if (!ready || !user) return;
     let active = true;
     void apiRequest<SavedAddress[]>("/customer/addresses")
       .then((addresses) => {
         if (!active) return;
         const address = addresses.find((item) => item.isDefault) ?? addresses[0];
-        if (!address) return;
+        if (!address) {
+          resetAddress({
+            label: "Home",
+            name: user.name,
+            line1: "",
+            line2: "",
+            city: "",
+            state: "",
+            postalCode: "",
+            country: "India",
+            phone: user.phone ?? "",
+          });
+          return;
+        }
         setAddressId(address.id);
         resetAddress({
           label: address.label,
@@ -108,7 +137,7 @@ export default function ProfilePage() {
     return () => {
       active = false;
     };
-  }, [resetAddress]);
+  }, [ready, user, resetAddress]);
 
   const onSaveProfile = submitProfile(async (values) => {
     setProfileError(null);
