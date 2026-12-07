@@ -193,6 +193,7 @@ export function Configurator({ product }: { product: Product }) {
       stock,
       finish,
       turnaround,
+      minQty: product.minQty,
       quantity: Math.max(1, quantity || product.minQty),
       unitPrice: price.unitPrice,
       total: price.total,
@@ -281,7 +282,14 @@ export function Configurator({ product }: { product: Product }) {
           </div>
           <div className="grid grid-cols-3 divide-x divide-slate-100 border-t border-slate-100">
             {[
-              { label: "Unit price", value: price ? formatCurrency(price.unitPrice) : "Updating…" },
+              {
+                label: "Unit price",
+                value: price
+                  ? formatCurrency(price.unitPrice)
+                  : pricingLoading
+                    ? "Updating…"
+                    : "Unavailable",
+              },
               { label: "Finish", value: finish },
               { label: "Turnaround", value: turnaround.replace(/\s*\(.*\)/, "") },
             ].map((item) => (
@@ -492,7 +500,13 @@ export function Configurator({ product }: { product: Product }) {
           <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-sm">
             <Row
               label={`Unit price × ${Math.max(1, quantity).toLocaleString()}`}
-              value={price ? formatCurrency(price.subtotal) : "Updating…"}
+              value={
+                price
+                  ? formatCurrency(price.subtotal)
+                  : pricingLoading
+                    ? "Updating…"
+                    : "Unavailable"
+              }
             />
             {price && price.discount > 0 ? (
               <div className="flex items-center justify-between text-emerald-600">
@@ -513,7 +527,7 @@ export function Configurator({ product }: { product: Product }) {
           <div className="mt-4 flex items-end justify-between rounded-xl bg-slate-50 px-4 py-3">
             <span className="text-sm font-semibold text-slate-700">Total</span>
             <span className="text-2xl font-black tracking-tight text-slate-900">
-              {price ? formatCurrency(price.total) : "—"}
+              {price ? formatCurrency(price.total) : pricingLoading ? "—" : "Unavailable"}
             </span>
           </div>
           {pricingError ? (

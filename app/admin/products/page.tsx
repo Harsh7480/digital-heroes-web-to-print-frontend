@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Star,
   Tags,
   Upload,
   X,
@@ -75,6 +76,7 @@ interface ProductForm {
   basePrice: string;
   minQty: string;
   tagline: string;
+  featured: boolean;
   imageUploadId: string | null;
 }
 
@@ -84,6 +86,7 @@ const blankForm: ProductForm = {
   basePrice: "",
   minQty: "1",
   tagline: "",
+  featured: false,
   imageUploadId: null,
 };
 
@@ -230,6 +233,7 @@ export default function AdminProductsPage() {
       basePrice: String(product.basePrice),
       minQty: String(product.minQty),
       tagline: product.tagline ?? "",
+      featured: product.featured,
       imageUploadId: product.imageUploadId ?? null,
     });
     setImageFile(null);
@@ -281,6 +285,7 @@ export default function AdminProductsPage() {
         basePrice,
         minQty,
         tagline: form.tagline.trim() || null,
+        featured: form.featured,
         imageUploadId,
       };
       if (editing) {
@@ -316,6 +321,27 @@ export default function AdminProductsPage() {
       refresh();
     } catch (updateError: unknown) {
       setError(updateError instanceof Error ? updateError.message : "Product status could not be updated.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleFeatured = async (product: AdminProduct) => {
+    setBusyId(product.id);
+    setError(null);
+    try {
+      await apiRequest(`/admin/products/${encodeURIComponent(product.id)}`, {
+        method: "PATCH",
+        body: { featured: !product.featured },
+      });
+      setNotice(
+        product.featured
+          ? `${product.name} removed from featured products.`
+          : `${product.name} added to featured products.`
+      );
+      refresh();
+    } catch (updateError: unknown) {
+      setError(updateError instanceof Error ? updateError.message : "Featured status could not be updated.");
     } finally {
       setBusyId(null);
     }
@@ -454,7 +480,7 @@ export default function AdminProductsPage() {
       ) : (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className="w-full min-w-[860px] text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70 text-xs uppercase tracking-wide text-slate-500">
                   <th className="px-5 py-3 font-semibold">Product</th>
@@ -462,6 +488,7 @@ export default function AdminProductsPage() {
                   <th className="px-5 py-3 font-semibold">Base price</th>
                   <th className="px-5 py-3 font-semibold">Min qty</th>
                   <th className="px-5 py-3 font-semibold">Status</th>
+                  <th className="px-5 py-3 font-semibold">Featured</th>
                   <th className="px-5 py-3 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -510,6 +537,33 @@ export default function AdminProductsPage() {
                               : product.active
                                 ? "Published"
                                 : "Hidden"}
+                        </button>
+                      </td>
+                      <td className="px-5 py-3">
+                        <button
+                          type="button"
+                          disabled={archived || busyId === product.id}
+                          onClick={() => void toggleFeatured(product)}
+                          aria-pressed={product.featured}
+                          aria-label={`${product.featured ? "Remove" : "Add"} ${product.name} ${product.featured ? "from" : "to"} featured products`}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset transition disabled:cursor-not-allowed disabled:opacity-60",
+                            product.featured
+                              ? "bg-amber-50 text-amber-700 ring-amber-200 hover:bg-amber-100"
+                              : "bg-slate-50 text-slate-500 ring-slate-200 hover:bg-amber-50 hover:text-amber-700"
+                          )}
+                        >
+                          {busyId === product.id ? (
+                            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Star
+                              className={cn(
+                                "h-3.5 w-3.5",
+                                product.featured && "fill-amber-400 text-amber-500"
+                              )}
+                            />
+                          )}
+                          {product.featured ? "Featured" : "Set featured"}
                         </button>
                       </td>
                       <td className="px-5 py-3">
@@ -575,6 +629,23 @@ export default function AdminProductsPage() {
               </Field>
               <Field label="Short tagline" htmlFor="product-tagline" optional>
                 <Input id="product-tagline" maxLength={240} value={form.tagline} onChange={(event) => setForm((current) => ({ ...current, tagline: event.target.value }))} placeholder="One-line description" />
+              </Field>
+              <Field label="Homepage placement" htmlFor="product-featured" optional className="sm:col-span-2">
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 transition hover:bg-slate-50">
+                  <input
+                    id="product-featured"
+                    type="checkbox"
+                    checked={form.featured}
+                    onChange={(event) => setForm((current) => ({ ...current, featured: event.target.checked }))}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-800">Featured product</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">
+                      Show this product in the Featured products section on the home page. Published products only.
+                    </span>
+                  </span>
+                </label>
               </Field>
               <Field
                 label="Product image"

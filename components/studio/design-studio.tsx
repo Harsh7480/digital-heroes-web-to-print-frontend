@@ -1189,6 +1189,7 @@ export function DesignStudio({
       stock: product.stocks[0]?.label ?? "",
       finish: product.finishes[0]?.label ?? "",
       turnaround: product.turnaround[0]?.label ?? "",
+      minQty: product.minQty,
       quantity: product.minQty,
       unitPrice: defaultPrice.unitPrice,
       total: defaultPrice.total,

@@ -33,6 +33,10 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+function configurationOptionKey(key: string): string {
+  return key === "mountings" ? "mounting" : key === "designs" ? "design" : key;
+}
+
 function numericValue(value: unknown, fallback = 0): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -106,12 +110,12 @@ export function mapCatalogueProduct(raw: RawProduct): Product {
   for (const [key, value] of Object.entries(raw)) {
     if (standardKeys.has(key)) continue;
     const options = optionList(value);
-    if (options.length) configurationOptions[key === "mountings" ? "mounting" : key] = options;
+    if (options.length) configurationOptions[configurationOptionKey(key)] = options;
   }
   if (isRecord(raw.configurationOptions)) {
     for (const [key, value] of Object.entries(raw.configurationOptions)) {
       const options = optionList(value);
-      if (options.length) configurationOptions[key] = options;
+      if (options.length) configurationOptions[configurationOptionKey(key)] = options;
     }
   }
 

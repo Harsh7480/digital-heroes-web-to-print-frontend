@@ -1,6 +1,42 @@
 import { apiRequest } from "@/lib/api";
 import type { CartItem, Product } from "@/lib/types";
 
+export interface CartQuoteSummary {
+  itemCount: number;
+  lineCount: number;
+  pricedLineCount: number;
+  subtotal: number;
+  discount: number;
+  gst: number;
+  taxType: string;
+  gstRate: number;
+  total: number;
+  currency: string;
+}
+
+export interface CartQuoteLine extends PriceQuote {
+  key: string | null;
+  index: number;
+  valid: true;
+  productSlug: string;
+}
+
+export interface CartQuoteErrorLine {
+  key: string | null;
+  index: number;
+  valid: false;
+  productId: string | null;
+  productSlug: string | null;
+  quantity: number;
+  error: string;
+}
+
+export interface CartQuote {
+  valid: boolean;
+  items: Array<CartQuoteLine | CartQuoteErrorLine>;
+  summary: CartQuoteSummary;
+}
+
 export interface PriceQuote {
   productId: string;
   quantity: number;
@@ -39,6 +75,16 @@ export async function requestPriceQuote(
   return quote;
 }
 
+function cartItemQuoteConfiguration(item: CartItem): Record<string, string> {
+  return {
+    ...(item.configuration ?? {}),
+    size: item.size,
+    ...(item.stock ? { material: item.stock, stock: item.stock } : {}),
+    finish: item.finish,
+    turnaround: item.turnaround,
+  };
+}
+
 export async function requestCartItemQuote(item: CartItem): Promise<PriceQuote> {
   let productId = item.productId;
   if (!productId) {
@@ -49,11 +95,32 @@ export async function requestCartItemQuote(item: CartItem): Promise<PriceQuote> 
     productId = product.id;
   }
 
-  return requestPriceQuote(productId, item.quantity, {
-    ...(item.configuration ?? {}),
-    size: item.size,
-    ...(item.stock ? { material: item.stock, stock: item.stock } : {}),
-    finish: item.finish,
-    turnaround: item.turnaround,
+  return requestPriceQuote(productId, item.quantity, cartItemQuoteConfiguration(item));
+}
+
+export async function requestCartQuote(items: CartItem[]): Promise<CartQuote> {
+  const quote = await apiRequest<CartQuote>("/pricing/cart", {
+    method: "POST",
+    authenticated: false,
+    body: {
+      items: items.map((item) => ({
+        key: item.id,
+        ...(item.productId ? { productId: item.productId } : {}),
+        productSlug: item.productSlug,
+        quantity: item.quantity,
+        configuration: cartItemQuoteConfiguration(item),
+      })),
+    },
   });
+
+  const amounts = [
+    quote.summary?.subtotal,
+    quote.summary?.discount,
+    quote.summary?.gst,
+    quote.summary?.total,
+  ];
+  if (amounts.some((amount) => !Number.isFinite(Number(amount)))) {
+    throw new Error("The backend returned an invalid cart quote.");
+  }
+  return quote;
 }

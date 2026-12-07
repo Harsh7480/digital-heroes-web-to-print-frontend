@@ -1,36 +1,47 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
   Check,
+  Loader2,
   Minus,
+  Pencil,
   Plus,
   ShieldCheck,
   ShoppingBag,
   Trash2,
+  X,
 } from "lucide-react";
 import { ProductIcon } from "@/components/ui/product-icon";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { Select } from "@/components/ui/form";
+import { loadPublicProduct } from "@/lib/product-catalogue";
 import { useCart } from "@/lib/store/cart-context";
 import { useCartPricing } from "@/lib/store/use-cart-pricing";
 import type { PriceQuote } from "@/lib/pricing";
+import type { CartItem, Product } from "@/lib/types";
 import { formatCurrency } from "@/lib/utils";
 
+const STANDARD_OPTION_KEYS = ["size", "material", "stock", "finish", "turnaround"];
+
 export function CartView() {
-  const { items, updateQuantity, removeItem } = useCart();
-  const { quotes, errors, complete } = useCartPricing(items);
+  const { items, updateQuantity, removeItem, updateItem } = useCart();
+  const { quotes, errors, summary, complete } = useCartPricing(items);
   const quoteValues = items.reduce<PriceQuote[]>((result, item) => {
     const quote = quotes[item.id];
     if (quote) result.push(quote);
     return result;
   }, []);
-  const subtotal = quoteValues.reduce((sum, quote) => sum + quote.subtotal, 0);
-  const discount = quoteValues.reduce((sum, quote) => sum + quote.discount, 0);
-  const gst = quoteValues.reduce((sum, quote) => sum + quote.gst, 0);
-  const total = quoteValues.reduce((sum, quote) => sum + quote.total, 0);
-  const taxType = quoteValues[0]?.taxType ?? "GST";
+  const subtotal = summary?.subtotal ?? quoteValues.reduce((sum, quote) => sum + quote.subtotal, 0);
+  const discount = summary?.discount ?? quoteValues.reduce((sum, quote) => sum + quote.discount, 0);
+  const gst = summary?.gst ?? quoteValues.reduce((sum, quote) => sum + quote.gst, 0);
+  const total = summary?.total ?? quoteValues.reduce((sum, quote) => sum + quote.total, 0);
+  const taxType = summary?.taxType ?? quoteValues[0]?.taxType ?? "GST";
+  const gstRate = summary?.gstRate ?? quoteValues[0]?.gstRate ?? 0;
   const pricingError = Object.values(errors)[0];
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   if (items.length === 0) {
     return (
@@ -61,88 +72,131 @@ export function CartView() {
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
       <div className="space-y-3">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row"
-          >
+        {items.map((item) => {
+          const minQty = Math.max(1, item.minQty ?? 1);
+          const step = minQty >= 100 ? 50 : minQty >= 25 ? 10 : 1;
+          const quote = quotes[item.id];
+          return (
             <div
-              className="grid h-24 w-full shrink-0 place-items-center rounded-xl sm:w-28"
-              style={{
-                backgroundImage: `linear-gradient(135deg, ${item.from}, ${item.to})`,
-              }}
+              key={item.id}
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
-              <ProductIcon name={item.icon} className="h-9 w-9 text-white/90" />
-            </div>
+              <div className="flex flex-col gap-4 sm:flex-row">
+                <div
+                  className="grid h-24 w-full shrink-0 place-items-center rounded-xl sm:w-28"
+                  style={{
+                    backgroundImage: `linear-gradient(135deg, ${item.from}, ${item.to})`,
+                  }}
+                >
+                  <ProductIcon name={item.icon} className="h-9 w-9 text-white/90" />
+                </div>
 
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <Link
-                    href={`/products/${item.productSlug}`}
-                    className="truncate text-base font-bold text-slate-900 hover:text-brand-700"
-                  >
-                    {item.productName}
-                  </Link>
-                  <p className="mt-0.5 truncate text-xs text-slate-500">
-                    {item.size} · {item.stock} · {item.finish}
-                  </p>
-                  <p className="text-xs text-slate-400">{item.turnaround}</p>
-                  {item.artwork ? (
-                    <p className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                      <Check className="h-3 w-3 shrink-0" /> {item.artwork}
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/products/${item.productSlug}`}
+                        className="truncate text-base font-bold text-slate-900 hover:text-brand-700"
+                      >
+                        {item.productName}
+                      </Link>
+                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                        {item.size} A� {item.stock} A� {item.finish}
+                      </p>
+                      <p className="text-xs text-slate-400">{item.turnaround}</p>
+                      {item.artwork ? (
+                        <p className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                          <Check className="h-3 w-3 shrink-0" /> {item.artwork}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="text-right">
+                      <p className="text-base font-bold text-slate-900">
+                        {quote
+                          ? formatCurrency(quote.total)
+                          : pricingError
+                            ? "Unavailable"
+                            : "Calculating�?�"}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {quote
+                          ? `${formatCurrency(quote.unitPrice)} / unit`
+                          : errors[item.id] || "Updating price"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => updateQuantity(item.id, item.quantity - step)}
+                        disabled={item.quantity <= minQty}
+                        className="grid h-8 w-8 place-items-center rounded-l-lg text-slate-500 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                        aria-label="Decrease"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="w-12 text-center text-sm font-semibold text-slate-900">
+                        {item.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateQuantity(item.id, item.quantity + step)}
+                        className="grid h-8 w-8 place-items-center rounded-r-lg text-slate-500 hover:bg-slate-100"
+                        aria-label="Increase"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingId((current) => (current === item.id ? null : item.id))
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 transition hover:text-brand-700"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit options
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingId === item.id) setEditingId(null);
+                          removeItem(item.id);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 transition hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
+                    </div>
+                  </div>
+                  {minQty > 1 ? (
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Minimum quantity {minQty}
+                    </p>
+                  ) : null}
+                  {errors[item.id] ? (
+                    <p role="alert" className="mt-2 text-xs font-medium text-rose-700">
+                      {errors[item.id]}
                     </p>
                   ) : null}
                 </div>
-                <div className="text-right">
-                  <p className="text-base font-bold text-slate-900">
-                    {quotes[item.id]
-                      ? formatCurrency(quotes[item.id].total)
-                      : pricingError
-                        ? "Unavailable"
-                        : "Calculating…"}
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    {quotes[item.id]
-                      ? `${formatCurrency(quotes[item.id].unitPrice)} / unit`
-                      : errors[item.id] || "Updating price"}
-                  </p>
-                </div>
               </div>
 
-              <div className="mt-3 flex items-center justify-between">
-                <div className="flex items-center rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                    className="grid h-8 w-8 place-items-center rounded-l-lg text-slate-500 hover:bg-slate-100"
-                    aria-label="Decrease"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="w-10 text-center text-sm font-semibold text-slate-900">
-                    {item.quantity}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                    className="grid h-8 w-8 place-items-center rounded-r-lg text-slate-500 hover:bg-slate-100"
-                    aria-label="Increase"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => removeItem(item.id)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 transition hover:text-rose-600"
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Remove
-                </button>
-              </div>
+              {editingId === item.id ? (
+                <CartOptionsEditor
+                  item={item}
+                  onCancel={() => setEditingId(null)}
+                  onSave={(changes) => {
+                    updateItem(item.id, changes);
+                    setEditingId(null);
+                  }}
+                />
+              ) : null}
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         <Link
           href="/products"
@@ -171,7 +225,7 @@ export function CartView() {
             ) : null}
             <div className="flex justify-between">
               <span className="text-slate-500">
-                {taxType} ({((quoteValues[0]?.gstRate ?? 0) * 100).toFixed(0)}%)
+                {taxType} ({(gstRate * 100).toFixed(0)}%)
               </span>
               <span className="font-semibold text-slate-800">
                 {complete ? formatCurrency(gst) : "Calculating…"}
@@ -206,7 +260,7 @@ export function CartView() {
 
           <div className="mt-4 space-y-2 text-xs text-slate-500">
             <p className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-brand-600" /> Prices and GST are revalidated when placing your COD order.
+              <ShieldCheck className="h-4 w-4 text-brand-600" /> Prices and GST are recalculated by the server at checkout.
             </p>
           </div>
         </div>

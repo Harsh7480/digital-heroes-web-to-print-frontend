@@ -149,6 +149,7 @@ async function requestApi<T>(
   options: RequestOptions = {}
 ): Promise<ApiResponse<T>> {
   const { body, authenticated = true, headers: requestHeaders, ...requestOptions } = options;
+  const sessionAtStart = readAuthSession();
   const send = () => {
     const headers = new Headers(requestHeaders);
     headers.set("Accept", "application/json");
@@ -163,7 +164,7 @@ async function requestApi<T>(
   };
 
   let response = await send();
-  if (authenticated && response.status === 401 && readAuthSession()) {
+  if (authenticated && response.status === 401 && sessionAtStart) {
     if (await refreshAuthSession()) {
       response = await send();
     } else {
@@ -194,6 +195,7 @@ export async function uploadFile<T>(
   onProgress?: (percent: number) => void,
   fields: Record<string, string> = {}
 ): Promise<T> {
+  const sessionAtStart = readAuthSession();
   const send = () =>
     new Promise<T>((resolve, reject) => {
       const request = new XMLHttpRequest();
@@ -232,7 +234,7 @@ export async function uploadFile<T>(
   try {
     return await send();
   } catch (error) {
-    if (error instanceof ApiStatusError && error.status === 401 && readAuthSession()) {
+    if (error instanceof ApiStatusError && error.status === 401 && sessionAtStart) {
       if (await refreshAuthSession()) return send();
       clearAuthSession();
     }
@@ -241,13 +243,14 @@ export async function uploadFile<T>(
 }
 
 export async function fetchPrivateFile(path: string): Promise<Blob> {
+  const sessionAtStart = readAuthSession();
   const send = () =>
     fetch(apiEndpoint(path), {
       credentials: "include",
       headers: { Accept: "*/*" },
     });
   let response = await send();
-  if (response.status === 401 && readAuthSession() && (await refreshAuthSession())) {
+  if (response.status === 401 && sessionAtStart && (await refreshAuthSession())) {
     response = await send();
   }
   if (!response.ok) {

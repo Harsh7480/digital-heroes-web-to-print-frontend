@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { User } from "@/lib/types";
@@ -73,18 +74,20 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
+  const sessionEpoch = useRef(0);
 
   useEffect(() => {
     let active = true;
+    const epoch = sessionEpoch.current;
     void apiRequest<BackendUser>("/auth/me")
       .then((backendUser) => {
-        if (!active) return;
+        if (!active || sessionEpoch.current !== epoch) return;
         const nextUser = mapUser(backendUser);
         storeAuthSession({ user: nextUser });
         setUser(nextUser);
       })
       .catch(() => {
-        if (!active) return;
+        if (!active || sessionEpoch.current !== epoch) return;
         clearAuthSession();
         setUser(null);
       })
@@ -97,7 +100,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const expire = () => setUser(null);
+    const expire = () => {
+      sessionEpoch.current += 1;
+      setUser(null);
+    };
     window.addEventListener("dh:auth-expired", expire);
     return () => window.removeEventListener("dh:auth-expired", expire);
   }, []);
@@ -116,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     );
     const nextUser = mapUser(authResponse.user);
+    sessionEpoch.current += 1;
     storeAuthSession({ user: nextUser });
     setUser(nextUser);
     return nextUser;
@@ -129,6 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: { name, email, phone, password, company },
       });
       const nextUser = mapUser(response.user);
+      sessionEpoch.current += 1;
       storeAuthSession({ user: nextUser });
       setUser(nextUser);
       return nextUser;
@@ -147,6 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: profile,
     });
     const nextUser = mapUser(backendUser);
+    sessionEpoch.current += 1;
     storeAuthSession({ user: nextUser });
     setUser(nextUser);
     return nextUser;
@@ -158,6 +167,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: { currentPassword, newPassword },
     });
     const nextUser = mapUser(authResponse.user);
+    sessionEpoch.current += 1;
     storeAuthSession({ user: nextUser });
     setUser(nextUser);
     return nextUser;
@@ -172,6 +182,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       console.error("Could not revoke the sign-in session.", error);
     } finally {
+      sessionEpoch.current += 1;
       clearAuthSession();
       setUser(null);
     }

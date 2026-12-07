@@ -88,6 +88,7 @@ export interface CartItem {
   stock: string;
   finish: string;
   turnaround: string;
+  minQty?: number;
   quantity: number;
   unitPrice: number;
   total: number;
