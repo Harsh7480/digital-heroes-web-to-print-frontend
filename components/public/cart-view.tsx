@@ -21,10 +21,14 @@ import { loadPublicProduct } from "@/lib/product-catalogue";
 import { useCart } from "@/lib/store/cart-context";
 import { useCartPricing } from "@/lib/store/use-cart-pricing";
 import type { PriceQuote } from "@/lib/pricing";
-import type { CartItem, Product } from "@/lib/types";
+import type { CartItem, Product, ProductOption } from "@/lib/types";
 import { formatCurrency } from "@/lib/utils";
 
-const STANDARD_OPTION_KEYS = ["size", "material", "stock", "finish", "turnaround"];
+const STANDARD_OPTION_KEYS = ["size", "material", "materials", "stock", "finish", "turnaround"];
+
+type CartOptionChanges = Partial<
+  Pick<CartItem, "size" | "stock" | "finish" | "turnaround" | "configuration">
+>;
 
 export function CartView() {
   const { items, updateQuantity, removeItem, updateItem } = useCart();
@@ -64,6 +68,159 @@ export function CartView() {
           >
             Open design studio
           </Link>
+        </div>
+      </div>
+    );
+  }
+
+  function CartOptionsEditor({
+    item,
+    onCancel,
+    onSave,
+  }: {
+    item: CartItem;
+    onCancel: () => void;
+    onSave: (changes: CartOptionChanges) => void;
+  }) {
+    const [product, setProduct] = useState<Product | null>(null);
+    const [size, setSize] = useState(item.size);
+    const [stock, setStock] = useState(item.stock);
+    const [finish, setFinish] = useState(item.finish);
+    const [turnaround, setTurnaround] = useState(item.turnaround);
+    const [configuration, setConfiguration] = useState(item.configuration ?? {});
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+      let cancelled = false;
+      setLoading(true);
+      setError(null);
+      loadPublicProduct(item.productSlug)
+        .then((loadedProduct) => {
+          if (cancelled) return;
+          setProduct(loadedProduct);
+          setSize(item.size || loadedProduct.sizes[0]?.label || "");
+          setStock(item.stock || loadedProduct.stocks[0]?.label || "");
+          setFinish(item.finish || loadedProduct.finishes[0]?.label || "");
+          setTurnaround(item.turnaround || loadedProduct.turnaround[0]?.label || "");
+          setConfiguration((current) => {
+            const defaults = Object.fromEntries(
+              Object.entries(loadedProduct.configurationOptions ?? {})
+                .filter(([key]) => !STANDARD_OPTION_KEYS.includes(key))
+                .map(([key, options]) => [
+                  key,
+                  item.configuration?.[key] ?? options[0]?.label ?? "",
+                ])
+            );
+            return { ...current, ...defaults };
+          });
+        })
+        .catch((loadError: unknown) => {
+          if (!cancelled) {
+            setError(
+              loadError instanceof Error
+                ? loadError.message
+                : "Unable to load product options."
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }, [item]);
+
+    const additionalOptionGroups = useMemo(
+      () =>
+        Object.entries(product?.configurationOptions ?? {}).filter(
+          ([key, options]) => options.length > 0 && !STANDARD_OPTION_KEYS.includes(key)
+        ),
+      [product]
+    );
+
+    const save = () => {
+      onSave({
+        size,
+        stock,
+        finish,
+        turnaround,
+        configuration: {
+          ...configuration,
+          ...(size ? { size } : {}),
+          ...(stock ? { material: stock, stock } : {}),
+          ...(finish ? { finish } : {}),
+          ...(turnaround ? { turnaround } : {}),
+        },
+      });
+    };
+
+    const renderSelect = (
+      label: string,
+      value: string,
+      options: ProductOption[],
+      onChange: (next: string) => void
+    ) => (
+      <label key={label} className="block text-xs font-medium text-slate-600">
+        {label}
+        <Select
+          className="mt-1"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {options.map((option) => (
+            <option key={option.label} value={option.label}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
+      </label>
+    );
+
+    return (
+      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+        {loading ? (
+          <p className="flex items-center gap-2 text-sm text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading product options…
+          </p>
+        ) : error ? (
+          <p role="alert" className="text-sm text-rose-700">
+            {error}
+          </p>
+        ) : product ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {product.sizes.length
+              ? renderSelect("Size", size, product.sizes, setSize)
+              : null}
+            {product.stocks.length
+              ? renderSelect("Material", stock, product.stocks, setStock)
+              : null}
+            {product.finishes.length
+              ? renderSelect("Finish", finish, product.finishes, setFinish)
+              : null}
+            {product.turnaround.length
+              ? renderSelect("Turnaround", turnaround, product.turnaround, setTurnaround)
+              : null}
+            {additionalOptionGroups.map(([key, options]) =>
+              renderSelect(
+                key.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+                configuration[key] ?? options[0]?.label ?? "",
+                options,
+                (value) => setConfiguration((current) => ({ ...current, [key]: value }))
+              )
+            )}
+          </div>
+        ) : null}
+
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button type="button" size="sm" onClick={save} disabled={loading || Boolean(error)}>
+            Save options
+          </Button>
         </div>
       </div>
     );
